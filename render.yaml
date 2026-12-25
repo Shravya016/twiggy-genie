@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: twiggy-genie-api
+    runtime: node
+    rootDir: .
+    buildCommand: npm install && npm run db:generate && npm run build --workspace=apps/api
+    startCommand: npm run db:migrate && npm run db:seed && npm run start --workspace=apps/api
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: API_HOST
+        value: 0.0.0.0
+      - key: API_PORT
+        value: 10000
+      - key: WEB_ORIGIN
+        sync: false
+      - key: NODE_ENV
+        value: production
