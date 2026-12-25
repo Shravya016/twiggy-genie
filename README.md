@@ -75,7 +75,7 @@ Restaurant descriptions are stored as untrusted data. Some rows contain prompt-i
 
 Frontend: deploy `apps/web` to Vercel and set `API_PROXY_TARGET` to the public API origin so the browser keeps calling same-origin `/api` routes.
 
-Backend: deploy with `render.yaml` or `apps/api/Dockerfile`. Set `DATABASE_URL` and `WEB_ORIGIN`. The start command runs migrations and the idempotent seed.
+Backend: deploy with `render.yaml` or `apps/api/Dockerfile`. The Blueprint uses the free web-service plan and expects Neon as the external PostgreSQL database. Set `DATABASE_URL` to the Neon connection string and set `WEB_ORIGIN`. The start command runs migrations and the idempotent seed.
 
 Hosting credentials are not available in this environment, so a live deploy has not been verified.
 
