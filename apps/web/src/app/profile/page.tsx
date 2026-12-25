@@ -7,14 +7,17 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { api, getToken, type Profile } from "@/lib/api";
 
+const UNSET = "";
+
 export default function ProfilePage() {
   const router = useRouter();
   const [profile, setProfile] = useState<Profile | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [pending, setPending] = useState(false);
-  const [diet, setDiet] = useState("veg");
-  const [city, setCity] = useState("Bengaluru");
+  const [diet, setDiet] = useState(UNSET);
+  const [city, setCity] = useState(UNSET);
+  const [allergensConfirmed, setAllergensConfirmed] = useState(false);
 
   useEffect(() => {
     if (!getToken()) {
@@ -24,8 +27,9 @@ export default function ProfilePage() {
     api<{ profile: Profile }>("/api/profile")
       .then((result) => {
         setProfile(result.profile);
-        setDiet(result.profile.diet ?? "veg");
-        setCity(result.profile.city ?? "Bengaluru");
+        setDiet(result.profile.diet ?? UNSET);
+        setCity(result.profile.city ?? UNSET);
+        setAllergensConfirmed(result.profile.allergensConfirmed);
       })
       .catch((err: unknown) => {
         setError(err instanceof Error ? err.message : "Could not load the profile.");
@@ -46,19 +50,22 @@ export default function ProfilePage() {
       .map((item) => item.trim())
       .filter(Boolean);
     const budgetRaw = String(form.get("budget") ?? "").trim();
+    const name = String(form.get("name") ?? "").trim();
     try {
       const result = await api<{ profile: Profile }>("/api/profile", {
         method: "PATCH",
         body: JSON.stringify({
-          name: String(form.get("name") ?? ""),
-          diet,
-          city,
-          allergens,
+          name: name || null,
+          diet: diet || null,
+          city: city || null,
+          allergens: allergensConfirmed ? allergens : null,
+          allergensConfirmed,
           budget: budgetRaw ? Number(budgetRaw) : null,
           deliveryAddress: String(form.get("deliveryAddress") ?? ""),
         }),
       });
       setProfile(result.profile);
+      setAllergensConfirmed(result.profile.allergensConfirmed);
       setSaved(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the profile.");
@@ -89,16 +96,18 @@ export default function ProfilePage() {
         <CardHeader>
           <CardTitle>Your profile</CardTitle>
           <CardDescription>
-            {profile.email ?? "Evaluation session"} · {profile.kind} user
+            {profile.email ?? "Evaluation session"} · {profile.kind} user. Leave a field unset until
+            you know it. Unconfirmed allergies are not treated as “no allergies”.
           </CardDescription>
         </CardHeader>
         <CardContent>
           <form className="grid gap-4" onSubmit={onSubmit}>
-            <Field id="name" label="Name">
-              <Input id="name" name="name" required defaultValue={profile.name ?? ""} />
+            <Field id="name" label="Name (optional)">
+              <Input id="name" name="name" defaultValue={profile.name ?? ""} />
             </Field>
             <Field id="diet" label="Diet">
               <NativeSelect id="diet" value={diet} onChange={setDiet}>
+                <option value={UNSET}>Not set yet</option>
                 {DIETS.map((item) => (
                   <option key={item.value} value={item.value}>
                     {item.label}
@@ -108,6 +117,7 @@ export default function ProfilePage() {
             </Field>
             <Field id="city" label="City">
               <NativeSelect id="city" value={city} onChange={setCity}>
+                <option value={UNSET}>Not set yet</option>
                 {CITIES.map((item) => (
                   <option key={item} value={item}>
                     {item}
@@ -116,8 +126,25 @@ export default function ProfilePage() {
               </NativeSelect>
             </Field>
             <Field id="allergens" label="Allergens (comma separated)">
-              <Input id="allergens" name="allergens" defaultValue={profile.allergens.join(", ")} />
+              <Input
+                id="allergens"
+                name="allergens"
+                defaultValue={profile.allergens?.join(", ") ?? ""}
+                placeholder="peanut, dairy"
+              />
             </Field>
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={allergensConfirmed}
+                onChange={(event) => setAllergensConfirmed(event.target.checked)}
+              />
+              <span>
+                I confirm this allergy information. Leave unchecked if you have not decided yet. An
+                empty confirmed list means no known allergies.
+              </span>
+            </label>
             <Field id="budget" label="Default budget in rupees">
               <Input
                 id="budget"
@@ -131,7 +158,6 @@ export default function ProfilePage() {
               <Textarea
                 id="deliveryAddress"
                 name="deliveryAddress"
-                required={profile.kind === "human"}
                 maxLength={300}
                 defaultValue={profile.deliveryAddress ?? ""}
               />

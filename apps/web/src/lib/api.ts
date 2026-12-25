@@ -6,7 +6,8 @@ export type Profile = {
   kind: "human" | "eval";
   name: string | null;
   diet: "veg" | "jain" | "eggetarian" | "nonveg" | null;
-  allergens: string[];
+  allergens: string[] | null;
+  allergensConfirmed: boolean;
   city: string | null;
   budget: number | null;
   deliveryAddress: string | null;

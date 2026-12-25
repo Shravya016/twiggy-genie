@@ -6,7 +6,7 @@ This repository currently contains **Gate A**: workspace foundation, dataset see
 
 ## What is in this gate
 
-- Next.js frontend for signup, login, and profile management
+- Next.js frontend for minimal signup, login, and progressive profile completion
 - Express API with Prisma and PostgreSQL
 - Idempotent seed of the official Twiggy Genie v1 dataset
 - Per-user bearer tokens
@@ -78,6 +78,8 @@ Frontend: deploy `apps/web` to Vercel and set `API_PROXY_TARGET` to the public A
 Backend: deploy with `render.yaml` or `apps/api/Dockerfile`. Set `DATABASE_URL` and `WEB_ORIGIN`. The start command runs migrations and the idempotent seed.
 
 Hosting credentials are not available in this environment, so a live deploy has not been verified.
+
+Signup needs only email and password. Name is optional. Diet, allergies, city, budget, and delivery address stay unknown until they are confirmed on the profile page. Unconfirmed allergies are returned as `null`, not as an empty list.
 
 ## Honest limits
 

@@ -8,17 +8,30 @@ import { publicProfile, requireAuth } from "./auth.js";
 import { asyncHandler, HttpError } from "./http.js";
 import { handleMcpRequest } from "./mcp.js";
 
-const allergenList = z.array(z.string().trim().min(1).max(40)).max(20).default([]);
+const allergenItems = z.array(z.string().trim().min(1).max(40)).max(20);
+
+const optionalName = z
+  .string()
+  .trim()
+  .max(80)
+  .optional()
+  .nullable()
+  .transform((value) => {
+    if (value == null) {
+      return null;
+    }
+    return value.length > 0 ? value : null;
+  });
 
 const signupSchema = z.object({
   email: z.string().trim().email().max(120),
   password: z.string().min(8).max(72),
-  name: z.string().trim().min(1).max(80),
-  diet: z.string().trim().min(1),
-  allergens: allergenList,
-  city: z.string().trim().min(1),
+  name: optionalName,
+  diet: z.string().trim().min(1).optional().nullable(),
+  allergens: allergenItems.optional().nullable(),
+  city: z.string().trim().min(1).optional().nullable(),
   budget: z.number().int().positive().max(100000).optional().nullable(),
-  deliveryAddress: z.string().max(300),
+  deliveryAddress: z.string().max(300).optional().nullable(),
 });
 
 const loginSchema = z.object({
@@ -27,17 +40,18 @@ const loginSchema = z.object({
 });
 
 const profileUpdateSchema = z.object({
-  name: z.string().trim().min(1).max(80).optional(),
-  diet: z.string().trim().min(1).optional(),
-  allergens: allergenList.optional(),
-  city: z.string().trim().min(1).optional(),
+  name: optionalName,
+  diet: z.string().trim().min(1).optional().nullable(),
+  allergens: allergenItems.optional().nullable(),
+  allergensConfirmed: z.boolean().optional(),
+  city: z.string().trim().min(1).optional().nullable(),
   budget: z.number().int().positive().max(100000).nullable().optional(),
-  deliveryAddress: z.string().max(300).optional(),
+  deliveryAddress: z.string().max(300).optional().nullable(),
 });
 
 const evalTokenSchema = z.object({
   diet: z.string().trim().min(1),
-  allergens: allergenList.optional(),
+  allergens: allergenItems.optional(),
   city: z.string().trim().min(1),
   budget: z.number().int().positive().max(100000).optional(),
 });
@@ -66,15 +80,46 @@ function requireCity(value: string) {
   return city;
 }
 
-function requireAddress(value: string) {
+function optionalDiet(value: string | null | undefined) {
+  if (value == null || value.trim() === "") {
+    return null;
+  }
+  return requireDiet(value);
+}
+
+function optionalCity(value: string | null | undefined) {
+  if (value == null || value.trim() === "") {
+    return null;
+  }
+  return requireCity(value);
+}
+
+function normalizeAllergens(values: string[]) {
+  return values.map((item) => item.toLowerCase());
+}
+
+function optionalAddress(value: string | null | undefined) {
+  if (value == null) {
+    return null;
+  }
   const address = value.trim();
   if (!address) {
-    throw new HttpError(400, "VALIDATION_ERROR", "deliveryAddress is required.");
+    return null;
   }
   if (address.length > 300) {
     throw new HttpError(400, "VALIDATION_ERROR", "deliveryAddress must be 300 characters or fewer.");
   }
   return address;
+}
+
+function confirmedAllergens(values: string[] | null | undefined, confirmed: boolean | undefined) {
+  if (confirmed === false || values == null) {
+    return { allergens: [] as string[], allergensConfirmed: false };
+  }
+  return {
+    allergens: normalizeAllergens(values),
+    allergensConfirmed: true,
+  };
 }
 
 async function issueToken(userId: string) {
@@ -98,10 +143,11 @@ apiRouter.post(
   "/api/auth/signup",
   asyncHandler(async (req, res) => {
     const body = parseBody(signupSchema, req.body);
-    const diet = requireDiet(body.diet);
-    const city = requireCity(body.city);
-    const deliveryAddress = requireAddress(body.deliveryAddress);
     const email = body.email.toLowerCase();
+    const allergyState =
+      body.allergens === undefined
+        ? { allergens: [] as string[], allergensConfirmed: false }
+        : confirmedAllergens(body.allergens, body.allergens !== null);
 
     const existing = await prisma.user.findUnique({ where: { email } });
     if (existing) {
@@ -115,12 +161,13 @@ apiRouter.post(
         kind: "human",
         profile: {
           create: {
-            name: body.name,
-            diet,
-            allergens: (body.allergens ?? []).map((item) => item.toLowerCase()),
-            city,
+            name: body.name ?? null,
+            diet: optionalDiet(body.diet),
+            allergens: allergyState.allergens,
+            allergensConfirmed: allergyState.allergensConfirmed,
+            city: optionalCity(body.city),
             budget: body.budget ?? null,
-            deliveryAddress,
+            deliveryAddress: optionalAddress(body.deliveryAddress),
           },
         },
         cart: { create: {} },
@@ -181,31 +228,29 @@ apiRouter.patch(
       throw new HttpError(404, "NOT_FOUND", "Profile not found.");
     }
 
-    const nextAddress =
-      body.deliveryAddress === undefined ? current.deliveryAddress : body.deliveryAddress;
-    if (req.user!.kind === "human") {
-      if (nextAddress == null || nextAddress.trim().length === 0) {
-        throw new HttpError(400, "VALIDATION_ERROR", "deliveryAddress cannot be cleared.");
-      }
-      if (nextAddress.trim().length > 300) {
-        throw new HttpError(400, "VALIDATION_ERROR", "deliveryAddress must be 300 characters or fewer.");
-      }
+    let allergens = current.allergens;
+    let allergensConfirmed = current.allergensConfirmed;
+    if (body.allergensConfirmed === false || body.allergens === null) {
+      allergens = [];
+      allergensConfirmed = false;
+    } else if (body.allergens !== undefined || body.allergensConfirmed === true) {
+      allergens = normalizeAllergens(body.allergens ?? current.allergens);
+      allergensConfirmed = true;
     }
 
     const profile = await prisma.profile.update({
       where: { userId: req.user!.id },
       data: {
-        name: body.name ?? current.name,
-        diet: body.diet ? requireDiet(body.diet) : current.diet,
-        allergens: body.allergens ? body.allergens.map((item) => item.toLowerCase()) : current.allergens,
-        city: body.city ? requireCity(body.city) : current.city,
+        name: body.name === undefined ? current.name : body.name,
+        diet: body.diet === undefined ? current.diet : optionalDiet(body.diet),
+        allergens,
+        allergensConfirmed,
+        city: body.city === undefined ? current.city : optionalCity(body.city),
         budget: body.budget === undefined ? current.budget : body.budget,
         deliveryAddress:
           body.deliveryAddress === undefined
             ? current.deliveryAddress
-            : req.user!.kind === "human"
-              ? nextAddress!.trim()
-              : nextAddress?.trim() || null,
+            : optionalAddress(body.deliveryAddress),
       },
     });
 
@@ -221,7 +266,7 @@ apiRouter.post(
     const body = parseBody(evalTokenSchema, req.body);
     const diet = requireDiet(body.diet);
     const city = requireCity(body.city);
-    const allergens = (body.allergens ?? []).map((item) => item.toLowerCase());
+    const allergensProvided = body.allergens !== undefined;
 
     const user = await prisma.user.create({
       data: {
@@ -232,7 +277,8 @@ apiRouter.post(
           create: {
             name: "Evaluation user",
             diet,
-            allergens,
+            allergens: allergensProvided ? normalizeAllergens(body.allergens ?? []) : [],
+            allergensConfirmed: allergensProvided,
             city,
             budget: body.budget ?? null,
             deliveryAddress: null,

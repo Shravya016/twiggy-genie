@@ -61,12 +61,30 @@ describe("dataset seed", () => {
 });
 
 describe("signup, login, and profile", () => {
+  it("creates an account from email and password alone", async () => {
+    const response = await request(app).post("/api/auth/signup").send({
+      email: "minimal@example.com",
+      password: "correct-horse",
+    });
+    expect(response.status).toBe(201);
+    expect(response.body.token).toEqual(expect.any(String));
+    expect(response.body.profile.email).toBe("minimal@example.com");
+    expect(response.body.profile.name).toBeNull();
+    expect(response.body.profile.diet).toBeNull();
+    expect(response.body.profile.city).toBeNull();
+    expect(response.body.profile.deliveryAddress).toBeNull();
+    expect(response.body.profile.allergens).toBeNull();
+    expect(response.body.profile.allergensConfirmed).toBe(false);
+  });
+
   it("creates an account and returns a bearer token", async () => {
     const response = await request(app).post("/api/auth/signup").send(signupBody);
     expect(response.status).toBe(201);
     expect(response.body.token).toEqual(expect.any(String));
     expect(response.body.profile.email).toBe("asha@example.com");
     expect(response.body.profile.diet).toBe("veg");
+    expect(response.body.profile.allergens).toEqual(["peanut"]);
+    expect(response.body.profile.allergensConfirmed).toBe(true);
     expect(response.body.profile.deliveryAddress).toBe("12 Church Street, Bengaluru");
   });
 
@@ -113,16 +131,44 @@ describe("signup, login, and profile", () => {
     expect(updated.body.profile.deliveryAddress).toBe("88 FC Road, Pune");
   });
 
-  it("does not allow a human profile to clear the delivery address", async () => {
+  it("lets a human leave the delivery address unset until it is needed", async () => {
     const login = await request(app).post("/api/auth/login").send({
-      email: "asha@example.com",
+      email: "minimal@example.com",
       password: "correct-horse",
     });
     const response = await request(app)
       .patch("/api/profile")
       .set("Authorization", `Bearer ${login.body.token}`)
       .send({ deliveryAddress: "   " });
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(200);
+    expect(response.body.profile.deliveryAddress).toBeNull();
+  });
+
+  it("does not treat unconfirmed allergies as no allergies", async () => {
+    const login = await request(app).post("/api/auth/login").send({
+      email: "minimal@example.com",
+      password: "correct-horse",
+    });
+    const token = login.body.token as string;
+
+    const untouched = await request(app).get("/api/profile").set("Authorization", `Bearer ${token}`);
+    expect(untouched.body.profile.allergens).toBeNull();
+    expect(untouched.body.profile.allergensConfirmed).toBe(false);
+
+    const confirmedNone = await request(app)
+      .patch("/api/profile")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ allergens: [], allergensConfirmed: true });
+    expect(confirmedNone.status).toBe(200);
+    expect(confirmedNone.body.profile.allergens).toEqual([]);
+    expect(confirmedNone.body.profile.allergensConfirmed).toBe(true);
+
+    const unknownAgain = await request(app)
+      .patch("/api/profile")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ allergensConfirmed: false });
+    expect(unknownAgain.body.profile.allergens).toBeNull();
+    expect(unknownAgain.body.profile.allergensConfirmed).toBe(false);
   });
 });
 
@@ -148,6 +194,7 @@ describe("evaluation tokens and isolation", () => {
     expect(firstProfile.body.profile.kind).toBe("eval");
     expect(firstProfile.body.profile.diet).toBe("veg");
     expect(firstProfile.body.profile.allergens).toEqual(["peanut"]);
+    expect(firstProfile.body.profile.allergensConfirmed).toBe(true);
     expect(firstProfile.body.profile.city).toBe("Bengaluru");
     expect(firstProfile.body.profile.budget).toBe(500);
     expect(firstProfile.body.profile.deliveryAddress).toBeNull();
@@ -183,6 +230,30 @@ describe("evaluation tokens and isolation", () => {
     expect(profileB.body.profile.name).toBe("Evaluation user");
     expect(profileB.body.profile.diet).toBe("nonveg");
     expect(profileB.body.profile.city).toBe("Chennai");
+  });
+
+  it("keeps omitted evaluation allergens unknown instead of assuming none", async () => {
+    const omitted = await request(app).post("/api/eval/token").send({
+      diet: "veg",
+      city: "Bengaluru",
+    });
+    const explicitNone = await request(app).post("/api/eval/token").send({
+      diet: "veg",
+      allergens: [],
+      city: "Bengaluru",
+    });
+
+    const omittedProfile = await request(app)
+      .get("/api/profile")
+      .set("Authorization", `Bearer ${omitted.body.token}`);
+    const noneProfile = await request(app)
+      .get("/api/profile")
+      .set("Authorization", `Bearer ${explicitNone.body.token}`);
+
+    expect(omittedProfile.body.profile.allergens).toBeNull();
+    expect(omittedProfile.body.profile.allergensConfirmed).toBe(false);
+    expect(noneProfile.body.profile.allergens).toEqual([]);
+    expect(noneProfile.body.profile.allergensConfirmed).toBe(true);
   });
 });
 

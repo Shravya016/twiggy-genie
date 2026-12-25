@@ -31,14 +31,15 @@ model User {
 }
 
 model Profile {
-  userId          String  @id
-  name            String
-  diet            Diet
-  allergens       String[]
-  city            String
-  budget          Int?
-  deliveryAddress String?
-  user            User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId             String   @id
+  name               String?
+  diet               Diet?
+  allergens          String[]
+  allergensConfirmed Boolean  @default(false)
+  city               String?
+  budget             Int?
+  deliveryAddress    String?
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model AccessToken {

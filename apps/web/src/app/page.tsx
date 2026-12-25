@@ -66,7 +66,8 @@ export default function HomePage() {
             <CardDescription>Diet, allergens, city, budget, and delivery address stay on the server.</CardDescription>
           </CardHeader>
           <CardContent>
-            Sign up with a delivery address, then edit the same fields after you log in.
+            Sign up with email and password, then add diet, allergies, city, budget, and address on
+            your profile when you need them.
           </CardContent>
         </Card>
         <Card>

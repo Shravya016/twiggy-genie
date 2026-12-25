@@ -31,7 +31,20 @@ flowchart LR
 
 Signup and login return a bearer token. Profile reads and writes take the user id from that token. A missing or invalid token returns HTTP 401.
 
-`POST /api/eval/token` accepts `{ diet, allergens, city, budget }` and returns exactly `{ token }`.
+`POST /api/eval/token` accepts `{ diet, allergens, city, budget }` and returns exactly `{ token }`. Evaluation users still receive the diet and city supplied by the evaluator. If the evaluator omits `allergens`, that preference stays unknown.
+
+## UX refinement: progressive profile completion
+
+Signup now asks only for email and password. Name is optional. City, diet, allergies, budget, and delivery address are collected later on the profile page, and later through Genie when that flow exists.
+
+Unknown preferences stay distinct from confirmed ones:
+
+- `diet` and `city` are null until the user or an evaluation payload sets them
+- `allergensConfirmed = false` means allergy information is unknown; the API returns `allergens: null`
+- `allergensConfirmed = true` with `allergens: []` means the user explicitly confirmed no known allergies
+- A missing allergy value is never treated as “no allergies”
+
+Authentication, per-token profile isolation, evaluation-token issuance, and MCP bearer checks are unchanged.
 
 ## MCP
 
