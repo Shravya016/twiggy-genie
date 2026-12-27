@@ -16,6 +16,8 @@ out/
 build/
 coverage/
 *.tsbuildinfo
+eval-results.json
+apps/api/eval-results.json
 
 # prisma
 apps/api/src/generated/

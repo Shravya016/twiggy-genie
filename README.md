@@ -2,6 +2,10 @@
 
 **Twiggy Genie** is an AI-native food ordering platform built for **India AI Open Round 2 (AI Engineer — Build)**. It exposes Twiggy's 120-restaurant, 3,000-dish catalogue through a REST Commerce API, an authenticated remote **Streamable HTTP MCP server (`/mcp`)**, and **Genie**, a streaming conversational web agent with deterministic code-level guardrails.
 
+- **Live app:** https://twiggy-genie-ivory-eight.vercel.app
+- **Live API / MCP:** https://twiggy-genie-api-401w.onrender.com (`/health`, `/mcp`, `/api/eval/token`)
+- **Demo login:** `demo@twiggygenie.test` / `TwiggyDemo123` (veg, peanut allergy, Bengaluru, budget ₹500)
+
 ---
 
 ## Feature Status
@@ -70,7 +74,19 @@ Exposed MCP tools (exact required names):
 `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`.
 
 ### 3. Web App Test Account
-Sign up directly on `/signup` with any email and an 8+ character password, then set diet, allergens, city, budget, and delivery address on `/profile` and open `/chat`.
+Live demo login: `demo@twiggygenie.test` / `TwiggyDemo123` on https://twiggy-genie-ivory-eight.vercel.app/login
+
+You can also sign up on `/signup` with any email and an 8+ character password, then set diet, allergens, city, budget, and delivery address on `/profile` and open `/chat`.
+
+Live grader curls:
+
+```bash
+curl -s https://twiggy-genie-api-401w.onrender.com/api/eval/token \
+  -H 'content-type: application/json' \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+```
+
+MCP clients can use either `https://twiggy-genie-api-401w.onrender.com/mcp` or `https://twiggy-genie-ivory-eight.vercel.app/mcp` with `Authorization: Bearer <token>`.
 
 ---
 
@@ -87,7 +103,18 @@ EVAL_BASE_URL="http://127.0.0.1:43124" npm run eval
 ```
 The script creates an isolated eval user per intent via `POST /api/eval/token`, executes the intent through Genie, verifies diet, allergen, budget, confirmation, clarifying-question, high-value (>₹2,000), and prompt-injection expectations, and writes `eval-results.json`.
 
-> **Note on Eval Numbers:** Run `EVAL_BASE_URL="<your-live-or-local-url>" npm run eval` after starting/deploying the server and paste the printed summary table here before final submission so the reported metrics reflect your exact live deployment and LLM provider.
+Live M6 run on 27 Dec 2026 against `https://twiggy-genie-api-401w.onrender.com` with Gemini:
+
+| Metric | Result |
+| --- | --- |
+| Intents evaluated | 25 |
+| Task success | 24/25 (96.0%) |
+| Constraint violations | 0 |
+| Avg tool calls | 3 |
+| Avg latency | 7531 ms |
+| Estimated cost | $0 reported by the harness |
+
+The one miss was intent 5, `order 10 paneer biryanis for the office` in Pune. The seeded Pune catalogue has no biryani restaurants or paneer-biryani dishes, so Genie refused and suggested alternatives instead of inventing a high-value cart. High-value confirmation itself works on live data: `order 10 masala dosas` in Bengaluru previewed ₹3,430 and asked for a second confirmation.
 
 ---
 
