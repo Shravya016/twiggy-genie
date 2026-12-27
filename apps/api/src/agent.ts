@@ -493,7 +493,7 @@ async function runDeterministicAgent(
   // 5. Parse filters from natural language
   const budgetMatch = lower.match(/(?:under|below|max|less than|within)\s*₹?\s*(\d{2,5})/i);
   const etaMatch = lower.match(/(?:in|within|under)\s*(\d{2})\s*(?:min|mins|minutes)/i);
-  const qtyMatch = lower.match(/\b(\d{1,2})\s+(?:plates?|orders?|bowls?|x\s*)?([a-z\s]{3,25})/i);
+  const qtyMatch = lower.match(/\b(\d{1,2})\s+(?!min|mins|minutes?|rupees?|rs|inr|km|hr|hrs|hour|hours|am|pm\b)(?:plates?|orders?|bowls?|x\s*)?([a-z][a-z\s]{2,24})/i);
   const isForTwo = /\bfor two\b/i.test(lower);
   const quantity = qtyMatch ? Math.min(20, Math.max(1, Number(qtyMatch[1]))) : isForTwo ? 2 : 1;
 
