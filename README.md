@@ -6,6 +6,14 @@
 - **Live API / MCP:** https://twiggy-genie-api-401w.onrender.com (`/health`, `/mcp`, `/api/eval/token`)
 - **Demo login:** `demo@twiggygenie.test` / `TwiggyDemo123` (veg, peanut allergy, Bengaluru, budget ₹500)
 
+## Demo
+
+[![Twiggy Genie live demo](docs/twiggy-genie-demo-poster.png)](docs/twiggy-genie-demo.mp4)
+
+[Watch the demo video](docs/twiggy-genie-demo.mp4) (1 min 27 sec). It shows login, the veg catalogue filter, a Genie dosa order with cart preview, confirmation, and the live order tracker.
+
+<video controls poster="docs/twiggy-genie-demo-poster.png" src="docs/twiggy-genie-demo.mp4" width="100%"></video>
+
 ---
 
 ## Feature Status
@@ -135,5 +143,6 @@ The one miss was intent 5, `order 10 paneer biryanis for the office` in Pune. Th
 ---
 
 ## Documentation
+- [Demo video](./docs/twiggy-genie-demo.mp4) — Live walkthrough of login, catalogue, Genie ordering, and tracking.
 - [ARCHITECTURE.md](./ARCHITECTURE.md) — System diagram, data model, guardrail design, and trade-offs.
 - [AI_USAGE.md](./AI_USAGE.md) — Transparent log of AI tools used during development.
