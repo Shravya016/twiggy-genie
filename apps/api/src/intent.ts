@@ -9,6 +9,7 @@ export type ChatIntent =
   | "mutate";
 
 const DISH_QUERIES = [
+  "mysore masala dosa",
   "masala dosa",
   "rava dosa",
   "plain dosa",
@@ -79,6 +80,21 @@ export function classifyChatIntent(message: string): ChatIntent {
 export function extractDishQuery(message: string): string | undefined {
   const lower = message.toLowerCase();
   return DISH_QUERIES.find((query) => lower.includes(query));
+}
+
+export function extractRestaurantHint(message: string): string | undefined {
+  const match = message.toLowerCase().match(/\bfrom\s+([a-z0-9][a-z0-9\s]{1,40})$/i);
+  return match?.[1]?.trim();
+}
+
+export function dishNameMatchesQuery(dishName: string, query: string | undefined): boolean {
+  if (!query) return true;
+  const name = dishName.toLowerCase();
+  return query
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((token) => token.length > 1)
+    .every((token) => name.includes(token));
 }
 
 export function allowsCartMutation(intent: ChatIntent): boolean {

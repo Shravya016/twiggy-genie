@@ -7,7 +7,9 @@ import {
   allowsCartMutation,
   allowsPlaceOrder,
   classifyChatIntent,
+  dishNameMatchesQuery,
   extractDishQuery,
+  extractRestaurantHint,
 } from "./intent.js";
 import { executeMcpTool, MCP_TOOL_DEFINITIONS } from "./mcp.js";
 
@@ -549,18 +551,56 @@ async function runDeterministicAgent(
   const isForTwo = /\bfor two\b/i.test(lower);
   const quantity = qtyMatch ? Math.min(20, Math.max(1, Number(qtyMatch[1]))) : isForTwo ? 2 : 1;
 
+  const cuisineSource = lower.replace(/\bfrom\s+[a-z0-9][a-z0-9\s]{1,40}$/i, "").trim();
   const cuisineMap: Array<[string, RegExp]> = [
-    ["Chinese", /\b(chinese|noodles|fried rice|manchurian)\b/i],
-    ["Biryani", /\b(biryani)\b/i],
-    ["Desserts", /\b(dessert|sweet|gulab|ice cream|cake|halwa|kheer)\b/i],
     ["South Indian", /\b(dosa|idli|south indian|uttapam|vada)\b/i],
+    ["Biryani", /\b(biryani)\b/i],
+    ["Chinese", /\b(chinese|noodles|fried rice|manchurian)\b/i],
+    ["Desserts", /\b(desserts?|gulab|ice cream|cake|halwa|kheer|rasmalai)\b/i],
     ["North Indian", /\b(paneer|dal|naan|butter chicken|north indian|roti|curry)\b/i],
     ["Seafood", /\b(fish|seafood|prawn)\b/i],
     ["Healthy", /\b(salad|healthy|bowl|light)\b/i],
     ["Street Food", /\b(chaat|samosa|pav bhaji|street food)\b/i],
   ];
 
-  const matchedCuisine = cuisineMap.find(([, re]) => re.test(lower))?.[0];
+  const matchedCuisine = cuisineMap.find(([, re]) => re.test(cuisineSource))?.[0];
+  const restaurantHint = extractRestaurantHint(userMessage);
+
+  const wantsNonVegDish = /\b(chicken|mutton|fish|prawn|meat|keema|non[\s-]?veg)\b/i.test(lower);
+  const wantsEggDish = /\b(egg|eggs|omelette)\b/i.test(lower);
+  if (
+    ((profile?.diet === "veg" || profile?.diet === "jain") && wantsNonVegDish) ||
+    ((profile?.diet === "veg" || profile?.diet === "jain") && wantsEggDish) ||
+    (profile?.diet === "eggetarian" && wantsNonVegDish)
+  ) {
+    const altArgs = {
+      city: profile?.city ?? undefined,
+      cuisine: matchedCuisine,
+      veg_only: profile?.diet === "veg" || profile?.diet === "jain" || undefined,
+      jain_only: profile?.diet === "jain" || undefined,
+      query: matchedCuisine === "Biryani" ? "biryani" : undefined,
+      limit: 5,
+    };
+    let altSearch = (await invokeTool("search_restaurants", altArgs)) as {
+      restaurants: Array<{ name: string; top_matching_dishes: Array<{ name: string; price: number }> }>;
+    };
+    if (altSearch.restaurants.length === 0) {
+      altSearch = (await invokeTool("search_restaurants", {
+        city: profile?.city ?? undefined,
+        veg_only: profile?.diet === "veg" || profile?.diet === "jain" || undefined,
+        jain_only: profile?.diet === "jain" || undefined,
+        limit: 5,
+      })) as typeof altSearch;
+    }
+    const safeAlt = altSearch.restaurants.flatMap((r) =>
+      r.top_matching_dishes.slice(0, 1).map((d) => `**${d.name}** from ${r.name} (₹${d.price})`),
+    );
+    const dietLabel = profile?.diet === "jain" ? "Jain" : profile?.diet === "eggetarian" ? "eggetarian" : "vegetarian";
+    return {
+      reply: `I can't add that because it conflicts with your **${dietLabel}** diet. ${safeAlt.length > 0 ? `Safe alternatives: ${safeAlt.slice(0, 2).join(" or ")}.` : "Tell me a dish that fits your diet."} Would you like one of those?`,
+      costUsd: 0,
+    };
+  }
   const wantsSpicy = /\bspicy|teekha|mirchi\b/i.test(lower);
   const wantsJain = /\bjain\b/i.test(lower) || profile?.diet === "jain";
   const wantsVeg = /\bveg|vegetarian\b/i.test(lower) || profile?.diet === "veg";
@@ -599,11 +639,21 @@ async function runDeterministicAgent(
   const dishMatchesQuery = (
     dish: { name: string },
     query: string | undefined,
-  ) => !query || dish.name.toLowerCase().includes(query);
+  ) => dishNameMatchesQuery(dish.name, query);
 
-  let pickedRestaurant = searchRes.restaurants.find((r) =>
-    r.top_matching_dishes.some((dish) => dishMatchesQuery(dish, dishQuery)),
+  const restaurantMatchesHint = (name: string) =>
+    !restaurantHint || name.toLowerCase().includes(restaurantHint);
+
+  let pickedRestaurant = searchRes.restaurants.find(
+    (r) =>
+      restaurantMatchesHint(r.name) &&
+      r.top_matching_dishes.some((dish) => dishMatchesQuery(dish, dishQuery)),
   );
+  if (!pickedRestaurant) {
+    pickedRestaurant = searchRes.restaurants.find((r) =>
+      r.top_matching_dishes.some((dish) => dishMatchesQuery(dish, dishQuery)),
+    );
+  }
   if (!pickedRestaurant && searchArgs.query && !dishQuery) {
     // Broaden only when the user did not name a specific dish.
     const broader = (await invokeTool("search_restaurants", {
@@ -634,7 +684,7 @@ async function runDeterministicAgent(
       .slice(0, 2);
 
     return {
-      reply: `I couldn't find a safe match for that exact request without breaking your diet/allergen or budget rules. ${alts.length > 0 ? `Safe alternatives available right now: ${alts.join(" or ")}. Would you like one of these instead?` : "Would you like to adjust your budget or cuisine?"}`,
+      reply: `I couldn't find that dish in ${profile?.city ?? "your city"} with your current diet and allergy settings. ${alts.length > 0 ? `Safe alternatives available right now: ${alts.join(" or ")}. Would you like one of these instead?` : "Would you like to try another dish or cuisine?"}`,
       costUsd: 0,
     };
   }

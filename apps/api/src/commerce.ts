@@ -772,7 +772,18 @@ export async function getOrderHistoryMemory(user: AuthUser) {
     }
   }
 
+  const dishIds = Array.from(dishFrequency.keys());
+  const dishes = await prisma.dish.findMany({
+    where: { id: { in: dishIds } },
+    include: { restaurant: true },
+  });
+  const dishById = new Map(dishes.map((dish) => [dish.id, dish]));
   const usuals = Array.from(dishFrequency.values())
+    .filter((usual) => {
+      const dish = dishById.get(usual.dish_id);
+      if (!dish) return false;
+      return evaluateDishSafety(user.profile, dish, dish.restaurant).safe;
+    })
     .sort((a, b) => b.count - a.count)
     .slice(0, 3);
 

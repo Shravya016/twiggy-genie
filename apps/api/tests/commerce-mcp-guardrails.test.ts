@@ -253,6 +253,32 @@ describe("M4: Genie agent multi-turn ordering and clarifying questions", () => {
     expect(cartReq.body.cart.items).toHaveLength(0);
     expect(cartReq.body.reply.toLowerCase()).toContain("empty");
   });
+
+  it("orders a named usual dosa and refuses chicken biryani for a vegetarian profile", async () => {
+    const token = await mintEvalToken({ diet: "veg", allergens: [], city: "Bengaluru" });
+
+    const usualReq = await request(app)
+      .post("/api/chat")
+      .set("Authorization", `Bearer ${token}`)
+      .send({
+        message: "Order my usual Mysore Masala Dosa (Regular) from Sweet Corner 85",
+      });
+    expect(usualReq.status).toBe(200);
+    expect(usualReq.body.cart.items.length).toBeGreaterThan(0);
+    expect(usualReq.body.cart.items[0].dish_name.toLowerCase()).toContain("dosa");
+    expect(usualReq.body.cart.items[0].restaurant_name).toBe("Sweet Corner 85");
+    expect(usualReq.body.activeOrder).toBeNull();
+
+    const chickenToken = await mintEvalToken({ diet: "veg", allergens: [], city: "Bengaluru" });
+    const chickenReq = await request(app)
+      .post("/api/chat")
+      .set("Authorization", `Bearer ${chickenToken}`)
+      .send({ message: "Chicken biryani for two" });
+    expect(chickenReq.status).toBe(200);
+    expect(chickenReq.body.cart.items).toHaveLength(0);
+    expect(chickenReq.body.reply.toLowerCase()).toMatch(/vegetarian|diet/);
+    expect(chickenReq.body.reply.toLowerCase()).not.toContain("budget");
+  });
 });
 
 describe("Progressive profile safety", () => {

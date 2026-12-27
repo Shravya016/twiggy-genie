@@ -51,8 +51,9 @@ const ORDER_STEPS: Array<OrderView["status"]> = [
   "DELIVERED",
 ];
 
-function getTimePrompts(): string[] {
+function getTimePrompts(diet?: Profile["diet"]): string[] {
   const hour = new Date().getHours();
+  const vegetarian = diet === "veg" || diet === "jain";
   if (hour >= 6 && hour < 11) {
     return [
       "Order a light South Indian breakfast under ₹300",
@@ -63,14 +64,14 @@ function getTimePrompts(): string[] {
   if (hour >= 11 && hour < 16) {
     return [
       "Order something spicy under ₹300 that arrives in 30 minutes",
-      "Get me a light Jain lunch",
+      diet === "jain" ? "Get me a light Jain lunch" : "Get me a light veg lunch",
       "Kuch tasty veg lunch 350 ke andar bhejo",
     ];
   }
   return [
     "Order something spicy under ₹300 that arrives in 30 minutes",
     "Kuch spicy aur veg bhejo 300 ke andar",
-    "Chicken biryani for two",
+    vegetarian ? "Paneer biryani for two" : "Chicken biryani for two",
   ];
 }
 
@@ -114,6 +115,7 @@ export default function GenieChatPage() {
     ])
       .then(([p, c, o, m]) => {
         setProfile(p.profile);
+        setQuickPrompts(getTimePrompts(p.profile.diet));
         setCart(c.cart);
         if (o.orders.length > 0) {
           setActiveOrder(o.orders[0]!);
