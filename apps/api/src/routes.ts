@@ -491,7 +491,7 @@ apiRouter.get(
       return;
     }
 
-    let lastStatus = initial.status;
+    let lastStatus: string = initial.status;
     const interval = setInterval(async () => {
       try {
         const latest = await trackOrder(req.user!, orderId);
