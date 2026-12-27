@@ -59,12 +59,15 @@ export function classifyChatIntent(message: string): ChatIntent {
   ) {
     return "greet";
   }
-  if (/^(something nice|anything|surprise me|food|hungry|kuch bhi)\.?$/i.test(lower)) {
+  if (parseQuantityUpdate(message) !== null || /\bdouble it\b/i.test(lower)) {
+    return "mutate";
+  }
+  if (isVagueOrderRequest(message)) {
     return "ambiguous";
   }
 
   const wantsMutation =
-    /\b(order|add|get me|bring|want|i'd like|id like|bhejo|chahiye|please|make it|swap|remove|delete|reorder)\b/i.test(
+    /\b(order|add|get me|bring|want|i'd like|id like|bhejo|chahiye|please|make it|swap|remove|delete|reorder|double it)\b/i.test(
       lower,
     );
   const browse =
@@ -95,6 +98,53 @@ export function dishNameMatchesQuery(dishName: string, query: string | undefined
     .split(/\s+/)
     .filter((token) => token.length > 1)
     .every((token) => name.includes(token));
+}
+
+const WORD_QUANTITIES: Record<string, number> = {
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+};
+
+export function parseQuantityUpdate(message: string): number | "double" | null {
+  const lower = message.toLowerCase().trim();
+  if (/\bdouble it\b/i.test(lower)) return "double";
+  const match = lower.match(
+    /\b(?:make (?:it|that|them)|change (?:it|that|them) to|set (?:it|that|them) to|quantity(?: to)?|qty)\s+(\d{1,2}|two|three|four|five)\b/i,
+  );
+  if (!match?.[1]) return null;
+  const quantity = WORD_QUANTITIES[match[1]] ?? Number(match[1]);
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 20) return null;
+  return quantity;
+}
+
+export function isVagueOrderRequest(message: string): boolean {
+  const lower = message.toLowerCase().trim();
+  if (/^(something nice|anything|surprise me|food|hungry|kuch bhi|order something|i want to order|i want food|order food|get me something|get me food|i'?m hungry)\.?$/i.test(lower)) {
+    return true;
+  }
+
+  const wantsOrder = /\b(order|get me|bring me|i want|i'd like|id like|hungry|bhejo|chahiye)\b/i.test(lower);
+  if (!wantsOrder) return false;
+  if (extractDishQuery(lower) || extractRestaurantHint(message)) return false;
+  if (
+    /\b(spicy|sweet|light|south indian|north indian|chinese|biryani|dessert|breakfast|lunch|dinner|veg|vegetarian|jain|under|below|budget|mins?|minutes|₹)\b/i.test(
+      lower,
+    ) ||
+    /\d{2,4}/.test(lower)
+  ) {
+    return false;
+  }
+
+  const leftover = lower
+    .replace(
+      /\b(please|can you|could you|would you|i|want|to|order|get|me|bring|some|something|food|a|an|the|hungry|for|now|today|kuch|bhi)\b/gi,
+      " ",
+    )
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+  return leftover.length === 0;
 }
 
 export function allowsCartMutation(intent: ChatIntent): boolean {

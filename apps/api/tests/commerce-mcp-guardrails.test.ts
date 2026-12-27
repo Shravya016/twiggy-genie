@@ -313,6 +313,74 @@ describe("M4: Genie agent multi-turn ordering and clarifying questions", () => {
     expect(confirmReq.body.cart.items).toHaveLength(0);
   });
 
+  it("asks what to order instead of adding a random dish for a vague request", async () => {
+    const token = await mintEvalToken({ diet: "veg", allergens: [], city: "Bengaluru" });
+    const vague = await request(app)
+      .post("/api/chat")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ message: "order something" });
+    expect(vague.status).toBe(200);
+    expect(vague.body.reply).toContain("?");
+    expect(vague.body.cart.items).toHaveLength(0);
+    expect(vague.body.toolCalls.some((call: { name: string }) => call.name === "add_to_cart")).toBe(false);
+  });
+
+  it("sets the cart quantity for make it 2 and make it two", async () => {
+    const token = await mintEvalToken({ diet: "veg", allergens: [], city: "Bengaluru", budget: 800 });
+    const added = await request(app)
+      .post("/api/chat")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ message: "Add one Mysore Masala Dosa from Sweet Corner" });
+    expect(added.status).toBe(200);
+    expect(added.body.cart.items).toHaveLength(1);
+    expect(added.body.cart.items[0].quantity).toBe(1);
+
+    const two = await request(app)
+      .post("/api/chat")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ sessionId: added.body.sessionId, message: "make it 2" });
+    expect(two.status).toBe(200);
+    expect(two.body.cart.items).toHaveLength(1);
+    expect(two.body.cart.items[0].quantity).toBe(2);
+
+    const again = await request(app)
+      .post("/api/chat")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ sessionId: added.body.sessionId, message: "make it two" });
+    expect(again.status).toBe(200);
+    expect(again.body.cart.items).toHaveLength(1);
+    expect(again.body.cart.items[0].quantity).toBe(2);
+  });
+
+  it("asks which dish to change when make it two is sent on an empty cart", async () => {
+    const token = await mintEvalToken({ diet: "veg", allergens: [], city: "Pune" });
+    const empty = await request(app)
+      .post("/api/chat")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ message: "make it two" });
+    expect(empty.status).toBe(200);
+    expect(empty.body.reply).toContain("?");
+    expect(empty.body.cart.items).toHaveLength(0);
+  });
+
+  it("returns saved chat sessions so the conversation can be reloaded", async () => {
+    const token = await mintEvalToken({ diet: "veg", allergens: [], city: "Bengaluru" });
+    const chat = await request(app)
+      .post("/api/chat")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ message: "Show my cart" });
+    expect(chat.status).toBe(200);
+
+    const sessions = await request(app)
+      .get("/api/chat/sessions")
+      .set("Authorization", `Bearer ${token}`);
+    expect(sessions.status).toBe(200);
+    expect(sessions.body.sessions[0].id).toBe(chat.body.sessionId);
+    expect(sessions.body.sessions[0].messages.map((message: { content: string }) => message.content)).toEqual(
+      expect.arrayContaining(["Show my cart", chat.body.reply]),
+    );
+  });
+
   it("does not add items when the user only asks to find a dish or view the cart", async () => {
     const token = await mintEvalToken({ diet: "veg", allergens: ["peanut"], city: "Bengaluru" });
 

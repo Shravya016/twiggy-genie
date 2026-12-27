@@ -5,6 +5,9 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { clearToken, getToken } from "@/lib/api";
+import { loginHref } from "@/lib/auth-redirect";
+
+const CHAT_SESSION_KEY = "twiggy_chat_session";
 
 export function SiteHeader() {
   const pathname = usePathname();
@@ -54,6 +57,7 @@ export function SiteHeader() {
                 variant="outline"
                 onClick={() => {
                   clearToken();
+                  window.localStorage.removeItem(CHAT_SESSION_KEY);
                   router.push("/");
                 }}
               >
@@ -62,7 +66,7 @@ export function SiteHeader() {
             </>
           ) : (
             <>
-              <Link href="/login">
+              <Link href={loginHref(pathname === "/" ? "/chat" : pathname)}>
                 <Button size="sm" variant="ghost">
                   Log in
                 </Button>

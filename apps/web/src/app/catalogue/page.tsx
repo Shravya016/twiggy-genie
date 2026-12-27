@@ -131,7 +131,7 @@ export default function CataloguePage() {
     return (
       <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col items-center justify-center gap-4 px-4 py-16 text-center">
         <h1 className="text-2xl font-semibold">Sign in to browse the Twiggy catalogue</h1>
-        <Link href="/login">
+        <Link href="/login?next=/catalogue">
           <Button>Log in</Button>
         </Link>
       </main>

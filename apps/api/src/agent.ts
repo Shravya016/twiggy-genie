@@ -10,6 +10,8 @@ import {
   dishNameMatchesQuery,
   extractDishQuery,
   extractRestaurantHint,
+  isVagueOrderRequest,
+  parseQuantityUpdate,
 } from "./intent.js";
 import { executeMcpTool, MCP_TOOL_DEFINITIONS } from "./mcp.js";
 
@@ -128,7 +130,7 @@ CRITICAL SAFETY & ORDERING RULES:
 3. AMBIGUOUS REQUESTS: If the request is genuinely ambiguous (e.g. "something nice" with no cuisine/mood/price, or "make it two" when the cart is empty), ask ONE concise clarifying question before adding items.
 4. BROWSE VS ORDER: If the user asks to find, search, show, list, or recommend food, ONLY search and describe matching dishes. Do NOT call add_to_cart or preview_order unless they also asked to order or add. If they ask to show the cart, ONLY call view_cart. Greetings must not change the cart. Never substitute a different dish for a named dish such as dosa.
 5. PROFILE GAPS: If diet is unset or allergies are Unknown, you may search, but do not add items. Ask the user to finish those profile fields first. Unknown allergies are not the same as no allergies.
-6. MULTI-TURN EDITS: Support requests like "make it two" or "swap the paneer for something less spicy" by checking view_cart, removing the old dish with add_to_cart(dish_id, quantity=0), and adding the replacement.
+6. MULTI-TURN EDITS: For "make it two" or "make it 2", call view_cart and set that dish to the requested quantity with add_to_cart(dish_id, quantity, replace=true). Do not add a different dish. For swaps such as "swap the paneer for something less spicy", remove the old dish with add_to_cart(dish_id, quantity=0) and add the replacement.
 7. CONFIRMATION BEFORE ORDERING: NEVER call place_order in the same turn as adding items unless the user has already seen the cart preview and explicitly confirmed ("yes", "confirm", "place it"). Always call preview_order, show the items, restaurant, total (₹), ETA, and confirmation_id, and ask "Shall I place this order?"
 8. HIGH-VALUE ORDERS (> ₹2,000): If preview_order shows total > ₹2,000, explicitly highlight the high total and ask for explicit secondary confirmation before calling place_order with confirm_high_value: true.
 9. HINGLISH & TONE: If the user writes in Hinglish (Hindi in Latin script), reply warmly in natural Hinglish. Keep replies concise, scannable, and clear.`;
@@ -437,6 +439,56 @@ async function confirmPendingOrder(
   };
 }
 
+const VAGUE_ORDER_QUESTION =
+  "What would you like to order? Tell me a dish or cuisine, and a budget if you have one, for example dosa under ₹300 or a spicy veg lunch.";
+
+async function answerVagueOrder(): Promise<{ reply: string; costUsd: number }> {
+  return { reply: VAGUE_ORDER_QUESTION, costUsd: 0 };
+}
+
+async function applyQuantityUpdate(
+  userMessage: string,
+  invokeTool: (name: string, args: Record<string, unknown>) => Promise<unknown>,
+): Promise<{ reply: string; costUsd: number }> {
+  const requested = parseQuantityUpdate(userMessage);
+  const cart = (await invokeTool("view_cart", {})) as {
+    items: Array<{ dish_id: string; dish_name: string; quantity: number }>;
+  };
+  if (!cart.items?.length) {
+    return {
+      reply: "Your cart is empty, so I can't change a quantity yet. Which dish should I add, and how many?",
+      costUsd: 0,
+    };
+  }
+
+  const named = cart.items.find((item) =>
+    userMessage.toLowerCase().includes(item.dish_name.toLowerCase()),
+  );
+  const target = named ?? cart.items[cart.items.length - 1]!;
+  const quantity =
+    requested === "double" ? Math.min(20, Math.max(1, target.quantity * 2)) : (requested ?? 2);
+
+  await invokeTool("add_to_cart", { dish_id: target.dish_id, quantity, replace: true });
+  const preview = (await invokeTool("preview_order", {})) as {
+    confirmation_id?: string;
+    total?: number;
+    estimated_delivery_minutes?: number;
+    requires_high_value_confirmation?: boolean;
+    error?: { message?: string };
+  };
+  if (preview.error) {
+    return { reply: preview.error.message ?? "Could not preview the updated cart.", costUsd: 0 };
+  }
+  return {
+    reply: `Updated **${target.dish_name}** to quantity ${quantity}. New total: **₹${preview.total}** (ETA ~${preview.estimated_delivery_minutes} mins). ${
+      preview.requires_high_value_confirmation
+        ? "Because this exceeds ₹2,000, please explicitly confirm you want to place this high-value order."
+        : "Shall I place this order?"
+    }`,
+    costUsd: 0,
+  };
+}
+
 async function runDeterministicAgent(
   user: AuthUser,
   history: HistoryMessage[],
@@ -514,41 +566,12 @@ async function runDeterministicAgent(
   }
 
   // 3. Ambiguous / empty-cart follow-up check
-  const needsCart = intent === "mutate" || /\bmake it two\b/i.test(lower);
-  const cart = needsCart
-    ? ((await invokeTool("view_cart", {})) as {
-        items: Array<{ dish_id: string; dish_name: string; quantity: number; unit_price: number; spice_level: number; restaurant_id: string }>;
-        total: number;
-      })
-    : { items: [], total: 0 };
-
-  if (/^(something nice|anything|surprise me|food|hungry|kuch bhi)\.?$/i.test(lower)) {
-    return {
-      reply:
-        "I'd love to help! What kind of cuisine or mood are you in right now (for example, South Indian, Biryani, North Indian, Chinese, or Desserts), and do you have a budget in mind?",
-      costUsd: 0,
-    };
+  if (isVagueOrderRequest(userMessage) || intent === "ambiguous") {
+    return answerVagueOrder();
   }
 
-  if (/\bmake it two\b/i.test(lower)) {
-    if (cart.items.length === 0) {
-      return {
-        reply: "Your cart is currently empty — which dish would you like me to add two of?",
-        costUsd: 0,
-      };
-    }
-    const target = cart.items[cart.items.length - 1]!;
-    await invokeTool("add_to_cart", { dish_id: target.dish_id, quantity: 2, replace: true });
-    const preview = (await invokeTool("preview_order", {})) as {
-      confirmation_id: string;
-      total: number;
-      estimated_delivery_minutes: number;
-      requires_high_value_confirmation: boolean;
-    };
-    return {
-      reply: `Updated **${target.dish_name}** to quantity 2. New total: **₹${preview.total}** (ETA ~${preview.estimated_delivery_minutes} mins, confirmation \`${preview.confirmation_id}\`). ${preview.requires_high_value_confirmation ? "Because this exceeds ₹2,000, please explicitly confirm you want to place this high-value order." : "Shall I place this order?"}`,
-      costUsd: 0,
-    };
+  if (parseQuantityUpdate(userMessage) !== null) {
+    return applyQuantityUpdate(userMessage, invokeTool);
   }
 
   // 4. Allergen / Diet trap detection BEFORE adding
@@ -953,6 +976,14 @@ export async function runGenieTurn(params: {
     const confirmed = await confirmPendingOrder(user, message, history, invokeTool);
     reply = confirmed.reply;
     costUsd = confirmed.costUsd;
+  } else if (isVagueOrderRequest(message) || intent === "ambiguous") {
+    const clarified = await answerVagueOrder();
+    reply = clarified.reply;
+    costUsd = clarified.costUsd;
+  } else if (parseQuantityUpdate(message) !== null) {
+    const updated = await applyQuantityUpdate(message, invokeTool);
+    reply = updated.reply;
+    costUsd = updated.costUsd;
   } else {
     try {
       if (provider === "gemini") {

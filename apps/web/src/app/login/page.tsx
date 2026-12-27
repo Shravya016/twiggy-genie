@@ -2,16 +2,33 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { Field, Input } from "@/components/auth-fields";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { api, setToken, type Profile } from "@/lib/api";
+import { api, getToken, setToken, type Profile } from "@/lib/api";
+import { postLoginPath, safeInternalPath } from "@/lib/auth-redirect";
+
+function requestedNextPath(): string | null {
+  if (typeof window === "undefined") return null;
+  return safeInternalPath(new URLSearchParams(window.location.search).get("next"));
+}
 
 export default function LoginPage() {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+
+  useEffect(() => {
+    if (!getToken()) return;
+    api<{ profile: Profile }>("/api/profile")
+      .then((result) => {
+        router.replace(postLoginPath(result.profile, requestedNextPath()));
+      })
+      .catch(() => {
+        // Stay on the login form if the saved token is no longer valid.
+      });
+  }, [router]);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -27,7 +44,7 @@ export default function LoginPage() {
         }),
       });
       setToken(result.token);
-      router.push("/profile");
+      router.replace(postLoginPath(result.profile, requestedNextPath()));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not log in.");
     } finally {

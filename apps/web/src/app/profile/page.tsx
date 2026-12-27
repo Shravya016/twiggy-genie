@@ -6,6 +6,7 @@ import { CITIES, DIETS, Field, Input, NativeSelect, Textarea } from "@/component
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { api, getToken, type Profile } from "@/lib/api";
+import { loginHref, safeInternalPath } from "@/lib/auth-redirect";
 
 const UNSET = "";
 
@@ -21,7 +22,7 @@ export default function ProfilePage() {
 
   useEffect(() => {
     if (!getToken()) {
-      router.replace("/login");
+      router.replace(loginHref("/profile"));
       return;
     }
     api<{ profile: Profile }>("/api/profile")
@@ -67,6 +68,10 @@ export default function ProfilePage() {
       setProfile(result.profile);
       setAllergensConfirmed(result.profile.allergensConfirmed);
       setSaved(true);
+      const next = safeInternalPath(new URLSearchParams(window.location.search).get("next"));
+      if (next && result.profile.diet && result.profile.allergensConfirmed && result.profile.city) {
+        router.replace(next);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the profile.");
     } finally {

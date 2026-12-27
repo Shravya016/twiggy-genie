@@ -43,18 +43,33 @@ type ChatMessageItem = {
   pendingTools?: Array<{ name: string; args: Record<string, unknown> }>;
 };
 
+const CHAT_SESSION_KEY = "twiggy_chat_session";
+
 function ChatInlineText({ text }: { text: string }) {
-  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  const parts = text.split(/(\*\*[^*]+\*\*|__[^_]+__|`[^`]+`|\*[^*\n]+\*|_[^_\n]+_)/g);
   return (
     <>
       {parts.map((part, index) => {
-        if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+        if (
+          (part.startsWith("**") && part.endsWith("**") && part.length > 4) ||
+          (part.startsWith("__") && part.endsWith("__") && part.length > 4)
+        ) {
           return <strong key={index}>{part.slice(2, -2)}</strong>;
         }
         if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
           return <span key={index}>{part.slice(1, -1)}</span>;
         }
-        return <span key={index}>{part.replace(/\*\*/g, "").replace(/`/g, "")}</span>;
+        if (
+          ((part.startsWith("*") && part.endsWith("*")) || (part.startsWith("_") && part.endsWith("_"))) &&
+          part.length > 2
+        ) {
+          return <em key={index}>{part.slice(1, -1)}</em>;
+        }
+        return (
+          <span key={index}>
+            {part.replace(/\*\*/g, "").replace(/__/g, "").replace(/`/g, "").replace(/^#{1,6}\s+/, "")}
+          </span>
+        );
       })}
     </>
   );
@@ -65,16 +80,19 @@ function ChatFormattedText({ text }: { text: string }) {
   return (
     <>
       {lines.map((line, index) => {
-        const bullet = line.match(/^\s*[-*]\s+(.*)$/);
+        const heading = line.match(/^\s{0,3}#{1,6}\s+(.*)$/);
+        const bullet = line.match(/^\s*[-*+]\s+(.*)$/);
+        const numbered = line.match(/^\s*\d+[.)]\s+(.*)$/);
+        const content = heading?.[1] ?? bullet?.[1] ?? numbered?.[1] ?? line;
         return (
-          <span key={index} className="block min-h-[1.25em]">
-            {bullet ? (
+          <span key={index} className={`block min-h-[1.25em] ${heading ? "font-semibold" : ""}`}>
+            {bullet || numbered ? (
               <>
-                <span aria-hidden="true">• </span>
-                <ChatInlineText text={bullet[1]} />
+                <span aria-hidden="true">{numbered ? `${numbered[0].trim().split(/\s+/)[0]} ` : "• "}</span>
+                <ChatInlineText text={content} />
               </>
             ) : (
-              <ChatInlineText text={line} />
+              <ChatInlineText text={content} />
             )}
           </span>
         );
@@ -123,6 +141,7 @@ export default function GenieChatPage() {
   const [usuals, setUsuals] = useState<UsualsMemory | null>(null);
   const [sessionId, setSessionId] = useState<string | undefined>(undefined);
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
+  const [historyReady, setHistoryReady] = useState(false);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -132,6 +151,9 @@ export default function GenieChatPage() {
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const orderStreamAbortRef = useRef<AbortController | null>(null);
+  const activeOrderRef = useRef<OrderView | null>(null);
+  activeOrderRef.current = activeOrder;
+  const trackedOrderId = activeOrder?.order_id ?? null;
   const [quickPrompts, setQuickPrompts] = useState<string[]>([
     "Order something spicy under ₹300 that arrives in 30 minutes",
     "Kuch spicy aur veg bhejo 300 ke andar",
@@ -152,8 +174,19 @@ export default function GenieChatPage() {
       api<{ cart: CartView }>("/api/cart"),
       api<{ orders: OrderView[] }>("/api/orders?limit=5"),
       api<{ memory: UsualsMemory | null }>("/api/memory/usuals"),
+      api<{
+        sessions: Array<{
+          id: string;
+          messages: Array<{
+            id: string;
+            role: string;
+            content: string;
+            toolCalls?: ToolTrace[] | null;
+          }>;
+        }>;
+      }>("/api/chat/sessions"),
     ])
-      .then(([p, c, o, m]) => {
+      .then(([p, c, o, m, history]) => {
         setProfile(p.profile);
         setQuickPrompts(getTimePrompts(p.profile.diet));
         setCart(c.cart);
@@ -161,8 +194,27 @@ export default function GenieChatPage() {
           setActiveOrder(o.orders[0]!);
         }
         setUsuals(m.memory);
+        const storedId = window.localStorage.getItem(CHAT_SESSION_KEY);
+        const session =
+          history.sessions.find((item) => item.id === storedId) ??
+          history.sessions.find((item) => item.messages.length > 0) ??
+          null;
+        if (session) {
+          setSessionId(session.id);
+          window.localStorage.setItem(CHAT_SESSION_KEY, session.id);
+          setMessages(
+            session.messages.map((message) => ({
+              id: message.id,
+              role: message.role === "assistant" ? "assistant" : "user",
+              content: message.content,
+              toolCalls: Array.isArray(message.toolCalls) ? message.toolCalls : undefined,
+            })),
+          );
+        }
+        setHistoryReady(true);
       })
       .catch((err) => {
+        setHistoryReady(true);
         setError(err instanceof Error ? err.message : "Could not load your Genie workspace.");
       });
   }, []);
@@ -171,52 +223,88 @@ export default function GenieChatPage() {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, sending]);
 
-  // G3: Live order tracking over SSE
+  // G3: Live order tracking over SSE, with polling if the stream drops
   useEffect(() => {
     orderStreamAbortRef.current?.abort();
-    if (!activeOrder || activeOrder.status === "DELIVERED" || activeOrder.status === "CANCELLED") {
-      return;
-    }
+    const orderId = trackedOrderId;
+    if (!orderId) return;
 
     const token = getToken();
     if (!token) return;
     const controller = new AbortController();
     orderStreamAbortRef.current = controller;
+    let stopped = false;
 
-    (async () => {
-      try {
-        const res = await fetch(`${API_URL}/api/orders/${activeOrder.order_id}/stream`, {
-          headers: { Authorization: `Bearer ${token}` },
-          signal: controller.signal,
-        });
-        if (!res.ok || !res.body) return;
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const chunks = buffer.split("\n\n");
-          buffer = chunks.pop() ?? "";
-          for (const chunk of chunks) {
-            const dataLine = chunk
-              .split("\n")
-              .find((line) => line.startsWith("data:"))
-              ?.slice(5)
-              .trim();
-            if (!dataLine) continue;
-            const updated = JSON.parse(dataLine) as OrderView;
-            setActiveOrder(updated);
-          }
-        }
-      } catch {
-        // Stream aborted or ended cleanly
+    const applyOrder = (updated: OrderView) => {
+      if (!stopped && updated.order_id === orderId) {
+        setActiveOrder(updated);
       }
-    })();
+    };
 
-    return () => controller.abort();
-  }, [activeOrder?.order_id, activeOrder?.status]);
+    const refreshOrder = async () => {
+      try {
+        const latest = await api<{ order: OrderView }>(`/api/orders/${orderId}`);
+        applyOrder(latest.order);
+      } catch {
+        // Keep the last known tracker state if a refresh fails.
+      }
+    };
+
+    const readStream = async () => {
+      while (!stopped && !controller.signal.aborted) {
+        const current = activeOrderRef.current;
+        if (current?.status === "DELIVERED" || current?.status === "CANCELLED") return;
+        try {
+          const res = await fetch(`${API_URL}/api/orders/${orderId}/stream`, {
+            headers: { Authorization: `Bearer ${token}` },
+            signal: controller.signal,
+          });
+          if (!res.ok || !res.body) {
+            await refreshOrder();
+            await new Promise((resolve) => setTimeout(resolve, 3000));
+            continue;
+          }
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+          while (!stopped) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const chunks = buffer.split("\n\n");
+            buffer = chunks.pop() ?? "";
+            for (const chunk of chunks) {
+              const dataLine = chunk
+                .split("\n")
+                .find((line) => line.startsWith("data:"))
+                ?.slice(5)
+                .trim();
+              if (!dataLine) continue;
+              applyOrder(JSON.parse(dataLine) as OrderView);
+            }
+          }
+        } catch {
+          if (controller.signal.aborted || stopped) return;
+        }
+        await refreshOrder();
+        if (stopped) return;
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
+    };
+
+    void readStream();
+    const poll = window.setInterval(() => {
+      const current = activeOrderRef.current;
+      if (!current || current.status === "DELIVERED" || current.status === "CANCELLED") return;
+      void refreshOrder();
+    }, 4000);
+
+    return () => {
+      stopped = true;
+      controller.abort();
+      window.clearInterval(poll);
+    };
+  }, [trackedOrderId]);
 
   function speak(text: string) {
     if (!voiceReply || typeof window === "undefined" || !("speechSynthesis" in window)) return;
@@ -315,6 +403,7 @@ export default function GenieChatPage() {
           onOrderUpdate: ({ order }) => setActiveOrder(order),
           onDone: (payload) => {
             setSessionId(payload.sessionId);
+            window.localStorage.setItem(CHAT_SESSION_KEY, payload.sessionId);
             setCart(payload.cart);
             if (payload.activeOrder) setActiveOrder(payload.activeOrder);
             setMessages((prev) =>
@@ -383,7 +472,7 @@ export default function GenieChatPage() {
           guardrails on every order.
         </p>
         <div className="flex gap-3">
-          <Link href="/login">
+          <Link href="/login?next=/chat">
             <Button>Log in</Button>
           </Link>
           <Link href="/signup">
@@ -464,7 +553,11 @@ export default function GenieChatPage() {
 
         {/* Messages */}
         <div className="flex-1 space-y-4 overflow-y-auto p-4">
-          {messages.length === 0 && (
+          {!historyReady && messages.length === 0 && (
+            <p className="py-6 text-sm text-muted-foreground">Loading your conversation…</p>
+          )}
+
+          {historyReady && messages.length === 0 && (
             <div className="space-y-4 py-6">
               <p className="text-sm text-muted-foreground">
                 Ask Genie in English or Hinglish, or tap the mic for voice ordering. Genie checks
