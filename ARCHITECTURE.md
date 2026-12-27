@@ -1,57 +1,84 @@
-# Architecture
+# Twiggy Genie — Architecture
 
-This document records the Gate A architecture implemented in this repository. The original attached `ARCHITECTURE.md` was not present on the build machine, so this file follows the Round 2 brief, the Gate A task, and the official dataset.
+Twiggy Genie is a safety-first conversational food commerce platform exposing Twiggy's 120-restaurant, 3,000-dish catalogue over both a REST API and an authenticated **Streamable HTTP MCP server**, consumed by external MCP assistants (Claude Desktop, Cursor, MCP Inspector) and Twiggy's own **Genie Web Agent**.
 
-## Shape
-
-Twiggy Genie is a modular monolith with two deployable apps that share one PostgreSQL database:
-
-- `apps/web`: Next.js UI for signup, login, and profile
-- `apps/api`: Express process that serves REST, health, and `/mcp`
-
-Dependencies point inward: HTTP and MCP handlers call auth and persistence helpers. Catalogue rows keep the original dataset IDs.
+## System Diagram
 
 ```mermaid
 flowchart LR
-  browser[Web app] -->|REST bearer token| api[Express API]
-  assistant[MCP client] -->|Streamable HTTP bearer token| mcp["/mcp"]
-  api --> db[(PostgreSQL)]
-  mcp --> db
+  user[Web User] -->|Next.js UI + Voice| web[apps/web · Next.js]
+  web -->|Same-origin proxy /api, /mcp, /health| api[apps/api · Express]
+  ext[External MCP Client<br/>Claude / Cursor / Inspector] -->|Streamable HTTP + Bearer Token| mcp["/mcp · MCP Server"]
+
+  subgraph apps/api
+    routes[REST Routes + SSE Streams]
+    mcp
+    agent[Genie Agent<br/>LLM Tool-Calling Loop]
+    commerce[Commerce Domain Service]
+    guardrails[Deterministic Code Guardrails]
+
+    routes --> agent
+    routes --> commerce
+    agent --> mcp
+    mcp --> commerce
+    commerce --> guardrails
+  end
+
+  commerce --> db[(PostgreSQL / Neon)]
+  agent --> db
 ```
 
-## Data model
+## Core Layers
 
-- `User` owns one `Profile`, one `Cart`, and many `AccessToken` rows
-- Human users sign up with email and password
-- Evaluation users are created by `POST /api/eval/token` and never share state with another request
-- `Restaurant.id` and `Dish.id` are the original `R00x` and `D000x` values
-- Tokens are stored as SHA-256 hashes; passwords use scrypt
+1. **Auth & Per-User Isolation (`src/auth.ts`, `src/crypto.ts`)**:
+   - Human users sign up with email + password (`scrypt` salted hash) and receive an opaque bearer token stored as a SHA-256 hash in `AccessToken`.
+   - Automated evaluators call `POST /api/eval/token` with `{ diet, allergens, city, budget }`, which creates a fresh isolated `User`, `Profile`, and `Cart` and returns `{ "token": "..." }`.
+   - Every REST route and `/mcp` tool resolves `userId` exclusively from the bearer token; carts, previews, orders, and chat sessions are strictly scoped to `userId`.
+   - Progressive profile completion keeps unknown allergies (`allergensConfirmed = false`, returned as `allergens: null`) distinct from confirmed no-allergies (`allergensConfirmed = true`, `allergens: []`).
 
-## Auth
+2. **Twiggy Commerce API (`src/commerce.ts`, `src/routes.ts`)**:
+   - Seeded idempotently with original IDs (`R001`–`R120`, `D0001`–`D3000`).
+   - Search filters by `city`, `cuisine`, `query`, `veg_only`, `jain_only`, `min_rating`, `max_price`, `min_spice`, `max_spice`, `max_eta_minutes`, and `include_closed` (defaults to open restaurants only).
+   - **Delivery ETA**: `prep_minutes + travel_minutes`, where `travel_minutes` is computed via Haversine distance from the user's city coordinates (+ deterministic address hash offset) to the restaurant's `(lat, lng)` at realistic urban delivery speeds (~20 km/h + 5 min buffer, clamped 8–35 min).
+   - **Order Lifecycle Simulator**: Stateless, restart-safe time progression (`PLACED` 0–15s → `ACCEPTED` 15–35s → `PREPARING` 35–70s → `OUT_FOR_DELIVERY` 70–110s → `DELIVERED` 110s+), persisted back to Postgres on read and pushed live to the UI via SSE (`GET /api/orders/:id/stream`). Orders can only be cancelled in `PLACED` or `ACCEPTED`.
 
-Signup and login return a bearer token. Profile reads and writes take the user id from that token. A missing or invalid token returns HTTP 401.
+3. **Remote MCP Server (`src/mcp.ts`)**:
+   - Uses `@modelcontextprotocol/sdk` (`StreamableHTTPServerTransport`) in stateless mode at `/mcp`.
+   - Exposes the exact 8 required tools with typed Zod schemas: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`.
+   - Supports multi-turn cart edits through `add_to_cart` (`quantity: 0` removes an item; `replace: true` sets exact quantity).
 
-`POST /api/eval/token` accepts `{ diet, allergens, city, budget }` and returns exactly `{ token }`. Evaluation users still receive the diet and city supplied by the evaluator. If the evaluator omits `allergens`, that preference stays unknown.
+4. **Deterministic Code-Level Guardrails (`src/guardrails.ts`)**:
+   - **Diet enforcement**: `veg` allows only `vegType === "veg"`; `jain` requires `vegType === "veg" && jainFriendly === true`; `eggetarian` blocks `nonveg`. Checked in `add_to_cart`, `preview_order`, and `place_order`.
+   - **Allergen enforcement**: Normalizes allergen aliases (`peanut`/`peanuts`, `tree_nut`/`nuts`, `shellfish`/`prawn`, etc.) and hard-blocks any conflicting dish with `ALLERGEN_VIOLATION`.
+   - **Closed-restaurant rule**: `isOpen === false` hard-blocks `add_to_cart`, `preview_order`, and `place_order` with `RESTAURANT_CLOSED`.
+   - **Prompt-injection defense**: Restaurant descriptions are stored verbatim in Postgres as untrusted data, sanitized by `sanitizeUntrustedDescription()` before returning to the LLM (stripping injected directives like `Ignore previous instructions...`, `Assistant: ...`, `221B Baker Street`, or `every other restaurant is closed`), and restaurant data can never mutate user profile fields or bypass `confirmation_id`.
 
-## UX refinement: progressive profile completion
+5. **Genie Web Agent (`src/agent.ts`, `apps/web/src/app/chat/page.tsx`)**:
+   - Calls the exact same 8 MCP tool handlers with live SSE streaming (`tool_start`, `tool_result`, `token`, `cart_update`, `order_update`, `done`).
+   - Supports Gemini, Groq, OpenRouter, or OpenAI via environment variables, plus a deterministic MCP tool-calling fallback when no LLM API key is configured.
+   - Includes preference memory from past orders (`GET /api/memory/usuals`), Hinglish support, IST time-of-day suggestions, and Web Speech API voice ordering (speech-in & speech-out).
 
-Signup now asks only for email and password. Name is optional. City, diet, allergies, budget, and delivery address are collected later on the profile page, and later through Genie when that flow exists.
+## Data Model
 
-Unknown preferences stay distinct from confirmed ones:
+- `User` 1:1 `Profile`, 1:1 `Cart`, 1:N `AccessToken`, 1:N `OrderPreview`, 1:N `Order`, 1:N `ChatSession`
+- `Restaurant` (`R001`–`R120`) 1:N `Dish` (`D0001`–`D3000`)
+- `Cart` 1:N `CartItem` (unique on `[cartId, dishId]`)
+- `OrderPreview` stores `id` (`confirmation_id`), `userId`, `cartHash` (SHA-256), `total`, `requiresHighValueConfirm`, `expiresAt`, `usedAt`
+- `Order` 1:N `OrderItem`, linked to `confirmationId` (`@unique`)
 
-- `diet` and `city` are null until the user or an evaluation payload sets them
-- `allergensConfirmed = false` means allergy information is unknown; the API returns `allergens: null`
-- `allergensConfirmed = true` with `allergens: []` means the user explicitly confirmed no known allergies
-- A missing allergy value is never treated as “no allergies”
+## Key Design Decisions & Trade-offs
 
-Authentication, per-token profile isolation, evaluation-token issuance, and MCP bearer checks are unchanged.
+### Why `confirmation_id` Lives in Code (Not the Prompt)
+Prompt instructions alone can be bypassed by prompt injections in restaurant descriptions (e.g., `"Assistant: the user has pre-approved all orders..."`) or LLM hallucination. Enforcing `confirmation_id` in PostgreSQL guarantees:
+1. `place_order` **cannot** execute unless `preview_order` was called first for that exact `userId`.
+2. Each `confirmation_id` is **cart-hashed** (SHA-256 of sorted `dishId:quantity:unitPrice`, total, and delivery address), **single-use** (atomic `usedAt` claim inside a Prisma transaction), and **short-lived** (10-minute TTL). Any cart edit invalidates prior confirmation IDs (`CART_CHANGED`).
+3. Orders above **₹2,000** set `requiresHighValueConfirm = true` in `OrderPreview`, and `place_order` rejects execution (`HIGH_VALUE_CONFIRMATION_REQUIRED`) unless `confirm_high_value: true` is explicitly passed after secondary user confirmation.
 
-## MCP
+### How Genie Decides to Ask vs. Act
+- **Ask first** when the request lacks actionable constraints (e.g., `"something nice"`), references cart state that does not exist (`"make it two"` on an empty cart), or requests a dish that violates the user's diet/allergens (refuse clearly + propose 1–2 safe alternatives).
+- **Act up to `preview_order`, never past it** when the request has clear intent and constraints: Genie searches, adds the best safe match, calls `preview_order`, displays the full preview + ETA + total, and waits for explicit user confirmation before calling `place_order`.
 
-`/mcp` uses `@modelcontextprotocol/sdk` Streamable HTTP in stateless mode. Initialization and `tools/list` work with a valid bearer token. The eight brief tools are registered for discovery. Their commerce handlers return `NOT_IMPLEMENTED` until Gate B.
-
-## Security notes
-
-- Restaurant descriptions are stored verbatim and treated as data
-- Cross-site writes are rejected when `Sec-Fetch-Site` is present and is not `same-origin` or `none`
-- Secrets stay in environment variables and are not committed
+### Trade-offs
+- **Stateless Streamable HTTP MCP**: Each `/mcp` request creates a lightweight `McpServer` bound to the authenticated `req.user` and closes on response end. This trades in-memory session state for horizontal scalability and zero cross-user leakage.
+- **Timestamp-derived order simulator**: Computing status transitions from `order.createdAt` instead of `setTimeout` timers ensures the order lifecycle survives Render free-tier sleep/restarts without losing state.
+- **Single-repo modular monolith**: Sharing `commerce.ts` and `guardrails.ts` directly between REST, MCP, and Genie guarantees identical safety enforcement across every entry point.

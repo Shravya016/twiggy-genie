@@ -23,15 +23,24 @@ export function SiteHeader() {
 
   return (
     <header className="border-b bg-card">
-      <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-4 px-4 py-4">
-        <Link href="/" className="text-lg font-semibold tracking-tight">
-          Twiggy Genie
+      <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-4 px-4 py-4">
+        <Link href="/" className="flex items-center gap-2 text-lg font-semibold tracking-tight">
+          <span>Twiggy Genie</span>
+          <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
+            MCP
+          </span>
         </Link>
         <nav className="flex items-center gap-2">
           {signedIn ? (
             <>
+              <Link href="/chat">
+                <Button variant={pathname === "/chat" ? "default" : "ghost"}>Genie Chat</Button>
+              </Link>
+              <Link href="/catalogue">
+                <Button variant={pathname === "/catalogue" ? "default" : "ghost"}>Catalogue</Button>
+              </Link>
               <Link href="/profile">
-                <Button variant="ghost">Profile</Button>
+                <Button variant={pathname === "/profile" ? "default" : "ghost"}>Profile</Button>
               </Link>
               <Button
                 variant="outline"

@@ -19,15 +19,27 @@ enum UserKind {
   eval
 }
 
+enum OrderStatus {
+  PLACED
+  ACCEPTED
+  PREPARING
+  OUT_FOR_DELIVERY
+  DELIVERED
+  CANCELLED
+}
+
 model User {
-  id           String        @id @default(uuid())
-  email        String        @unique
+  id           String         @id @default(uuid())
+  email        String         @unique
   passwordHash String
   kind         UserKind
-  createdAt    DateTime      @default(now())
+  createdAt    DateTime       @default(now())
   profile      Profile?
   tokens       AccessToken[]
   cart         Cart?
+  previews     OrderPreview[]
+  orders       Order[]
+  chatSessions ChatSession[]
 }
 
 model Profile {
@@ -72,7 +84,7 @@ model Restaurant {
 }
 
 model Dish {
-  id           String     @id
+  id           String      @id
   restaurantId String
   name         String
   vegType      String
@@ -82,13 +94,108 @@ model Dish {
   price        Int
   prepMinutes  Int
   rating       Float
-  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  restaurant   Restaurant  @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  cartItems    CartItem[]
 
   @@index([restaurantId])
 }
 
 model Cart {
-  id     String @id @default(uuid())
-  userId String @unique
-  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id        String     @id @default(uuid())
+  userId    String     @unique
+  updatedAt DateTime   @default(now()) @updatedAt
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items     CartItem[]
+}
+
+model CartItem {
+  id        String   @id @default(uuid())
+  cartId    String
+  dishId    String
+  quantity  Int
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+  cart      Cart     @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  dish      Dish     @relation(fields: [dishId], references: [id], onDelete: Restrict)
+
+  @@unique([cartId, dishId])
+  @@index([cartId])
+}
+
+model OrderPreview {
+  id                       String    @id
+  userId                   String
+  cartHash                 String
+  subtotal                 Int
+  deliveryFee              Int
+  total                    Int
+  etaMinutes               Int
+  deliveryAddress          String
+  requiresHighValueConfirm Boolean   @default(false)
+  expiresAt                DateTime
+  usedAt                   DateTime?
+  createdAt                DateTime  @default(now())
+  user                     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+model Order {
+  id              String      @id
+  userId          String
+  restaurantId    String
+  restaurantName  String
+  status          OrderStatus @default(PLACED)
+  subtotal        Int
+  deliveryFee     Int
+  total           Int
+  etaMinutes      Int
+  deliveryAddress String
+  confirmationId  String      @unique
+  cancelReason    String?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @default(now()) @updatedAt
+  user            User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items           OrderItem[]
+
+  @@index([userId, createdAt])
+}
+
+model OrderItem {
+  id             String @id @default(uuid())
+  orderId        String
+  dishId         String
+  dishName       String
+  restaurantId   String
+  restaurantName String
+  unitPrice      Int
+  quantity       Int
+  lineTotal      Int
+  order          Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+}
+
+model ChatSession {
+  id        String        @id @default(uuid())
+  userId    String
+  title     String?
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @default(now()) @updatedAt
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages  ChatMessage[]
+
+  @@index([userId, updatedAt])
+}
+
+model ChatMessage {
+  id        String      @id @default(uuid())
+  sessionId String
+  role      String
+  content   String
+  toolCalls Json?
+  createdAt DateTime    @default(now())
+  session   ChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, createdAt])
 }

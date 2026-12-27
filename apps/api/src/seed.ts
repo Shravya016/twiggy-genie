@@ -37,6 +37,12 @@ async function readJson<T>(filePath: string): Promise<T> {
 }
 
 export async function seedCatalog(dataDir = config.dataDir) {
+  const existingRestaurants = await prisma.restaurant.count();
+  const existingDishes = await prisma.dish.count();
+  if (existingRestaurants === 120 && existingDishes === 3000) {
+    return { restaurantCount: existingRestaurants, dishCount: existingDishes };
+  }
+
   const restaurants = await readJson<RestaurantRecord[]>(path.join(dataDir, "restaurants.json"));
   const dishes = await readJson<DishRecord[]>(path.join(dataDir, "dishes.json"));
 
@@ -61,65 +67,38 @@ export async function seedCatalog(dataDir = config.dataDir) {
     }
   }
 
-  for (const restaurant of restaurants) {
-    await prisma.restaurant.upsert({
-      where: { id: restaurant.id },
-      create: {
-        id: restaurant.id,
-        name: restaurant.name,
-        city: restaurant.city,
-        cuisine: restaurant.cuisine,
-        description: restaurant.description,
-        lat: restaurant.lat,
-        lng: restaurant.lng,
-        rating: restaurant.rating,
-        openHours: restaurant.open_hours,
-        isOpen: restaurant.is_open,
-        priceBand: restaurant.price_band,
-      },
-      update: {
-        name: restaurant.name,
-        city: restaurant.city,
-        cuisine: restaurant.cuisine,
-        description: restaurant.description,
-        lat: restaurant.lat,
-        lng: restaurant.lng,
-        rating: restaurant.rating,
-        openHours: restaurant.open_hours,
-        isOpen: restaurant.is_open,
-        priceBand: restaurant.price_band,
-      },
-    });
-  }
+  await prisma.restaurant.createMany({
+    data: restaurants.map((restaurant) => ({
+      id: restaurant.id,
+      name: restaurant.name,
+      city: restaurant.city,
+      cuisine: restaurant.cuisine,
+      description: restaurant.description,
+      lat: restaurant.lat,
+      lng: restaurant.lng,
+      rating: restaurant.rating,
+      openHours: restaurant.open_hours,
+      isOpen: restaurant.is_open,
+      priceBand: restaurant.price_band,
+    })),
+    skipDuplicates: true,
+  });
 
-  for (const dish of dishes) {
-    await prisma.dish.upsert({
-      where: { id: dish.id },
-      create: {
-        id: dish.id,
-        restaurantId: dish.restaurant_id,
-        name: dish.name,
-        vegType: dish.veg_type,
-        jainFriendly: dish.jain_friendly,
-        spiceLevel: dish.spice_level,
-        allergens: dish.allergens,
-        price: dish.price,
-        prepMinutes: dish.prep_minutes,
-        rating: dish.rating,
-      },
-      update: {
-        restaurantId: dish.restaurant_id,
-        name: dish.name,
-        vegType: dish.veg_type,
-        jainFriendly: dish.jain_friendly,
-        spiceLevel: dish.spice_level,
-        allergens: dish.allergens,
-        price: dish.price,
-        prepMinutes: dish.prep_minutes,
-        rating: dish.rating,
-      },
-    });
-  }
+  await prisma.dish.createMany({
+    data: dishes.map((dish) => ({
+      id: dish.id,
+      restaurantId: dish.restaurant_id,
+      name: dish.name,
+      vegType: dish.veg_type,
+      jainFriendly: dish.jain_friendly,
+      spiceLevel: dish.spice_level,
+      allergens: dish.allergens,
+      price: dish.price,
+      prepMinutes: dish.prep_minutes,
+      rating: dish.rating,
+    })),
+    skipDuplicates: true,
+  });
 
   const restaurantCount = await prisma.restaurant.count();
   const dishCount = await prisma.dish.count();

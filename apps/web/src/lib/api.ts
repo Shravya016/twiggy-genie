@@ -13,6 +13,83 @@ export type Profile = {
   deliveryAddress: string | null;
 };
 
+export type CartItemView = {
+  dish_id: string;
+  dish_name: string;
+  restaurant_id: string;
+  restaurant_name: string;
+  restaurant_is_open: boolean;
+  veg_type: string;
+  jain_friendly: boolean;
+  spice_level: number;
+  allergens: string[];
+  unit_price: number;
+  quantity: number;
+  line_total: number;
+  estimated_delivery_minutes: number;
+  safe_for_user: boolean;
+  blocked_reasons: string[];
+};
+
+export type CartView = {
+  cart_id: string;
+  item_count: number;
+  items: CartItemView[];
+  subtotal: number;
+  delivery_fee: number;
+  total: number;
+  estimated_delivery_minutes: number | null;
+  exceeds_high_value_threshold: boolean;
+  high_value_threshold: number;
+  budget: number | null;
+  exceeds_budget: boolean;
+};
+
+export type OrderView = {
+  order_id: string;
+  restaurant_id: string;
+  restaurant_name: string;
+  status: "PLACED" | "ACCEPTED" | "PREPARING" | "OUT_FOR_DELIVERY" | "DELIVERED" | "CANCELLED";
+  subtotal: number;
+  delivery_fee: number;
+  total: number;
+  eta_minutes: number;
+  delivery_address: string;
+  cancel_reason: string | null;
+  created_at: string;
+  items: Array<{
+    dish_id: string;
+    dish_name: string;
+    restaurant_id: string;
+    restaurant_name: string;
+    unit_price: number;
+    quantity: number;
+    line_total: number;
+  }>;
+};
+
+export type ToolTrace = {
+  name: string;
+  args: Record<string, unknown>;
+  ok: boolean;
+  durationMs: number;
+  summary: string;
+  data: unknown;
+};
+
+export type UsualsMemory = {
+  recent_order_count: number;
+  last_restaurant: string;
+  usual_dishes: Array<{
+    dish_id: string;
+    dish_name: string;
+    restaurant_id: string;
+    restaurant_name: string;
+    count: number;
+    price: number;
+  }>;
+};
+
 const TOKEN_KEY = "twiggy_token";
 
 export function getToken(): string | null {
@@ -47,4 +124,69 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new Error(body.error?.message ?? "Request failed.");
   }
   return body;
+}
+
+export async function streamGenieChat(
+  params: { message: string; sessionId?: string },
+  handlers: {
+    onToolStart?: (ev: { name: string; args: Record<string, unknown> }) => void;
+    onToolResult?: (ev: { trace: ToolTrace }) => void;
+    onToken?: (ev: { text: string }) => void;
+    onCartUpdate?: (ev: { cart: CartView }) => void;
+    onOrderUpdate?: (ev: { order: OrderView }) => void;
+    onDone?: (payload: {
+      sessionId: string;
+      reply: string;
+      toolCalls: ToolTrace[];
+      cart: CartView;
+      activeOrder: OrderView | null;
+    }) => void;
+    onError?: (message: string) => void;
+  },
+) {
+  const token = getToken();
+  const response = await fetch(`${API_URL}/api/chat/stream`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(params),
+  });
+
+  if (!response.ok || !response.body) {
+    const err = (await response.json().catch(() => ({}))) as { error?: { message?: string } };
+    throw new Error(err.error?.message ?? "Could not reach Genie.");
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    const chunks = buffer.split("\n\n");
+    buffer = chunks.pop() ?? "";
+
+    for (const chunk of chunks) {
+      let eventName = "message";
+      let dataLine = "";
+      for (const line of chunk.split("\n")) {
+        if (line.startsWith("event:")) eventName = line.slice(6).trim();
+        else if (line.startsWith("data:")) dataLine += line.slice(5).trim();
+      }
+      if (!dataLine) continue;
+      const parsed = JSON.parse(dataLine);
+      if (eventName === "tool_start") handlers.onToolStart?.(parsed);
+      else if (eventName === "tool_result") handlers.onToolResult?.(parsed);
+      else if (eventName === "token") handlers.onToken?.(parsed);
+      else if (eventName === "cart_update") handlers.onCartUpdate?.(parsed);
+      else if (eventName === "order_update") handlers.onOrderUpdate?.(parsed);
+      else if (eventName === "done") handlers.onDone?.(parsed);
+      else if (eventName === "error") handlers.onError?.(parsed.message ?? "Streaming error.");
+    }
+  }
 }

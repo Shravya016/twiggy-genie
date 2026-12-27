@@ -1,6 +1,5 @@
 # Free-tier Blueprint for the Twiggy Genie API.
-# Omitting `plan` makes Render default to the paid `0.5c-512mb` instance,
-# which asks for payment information. Keep Neon as the external database.
+# Keep Neon as the external PostgreSQL database.
 services:
   - type: web
     name: twiggy-genie-api
@@ -20,6 +19,10 @@ services:
       - key: API_PORT
         value: 10000
       - key: WEB_ORIGIN
+        sync: false
+      - key: LLM_PROVIDER
+        value: gemini
+      - key: GEMINI_API_KEY
         sync: false
       - key: NODE_ENV
         value: production

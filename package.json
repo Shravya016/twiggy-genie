@@ -1,8 +1,8 @@
 {
   "name": "twiggy-genie",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
-  "description": "Twiggy Genie — India AI Open Round 2. Gate A foundation.",
+  "description": "Twiggy Genie — India AI Open Round 2. Full Commerce API, Remote MCP Server, and Genie Web Agent.",
   "workspaces": [
     "apps/api",
     "apps/web"
@@ -15,6 +15,7 @@
     "db:generate": "npm run db:generate --workspace=apps/api",
     "db:migrate": "npm run db:migrate --workspace=apps/api",
     "db:seed": "npm run db:seed --workspace=apps/api",
+    "eval": "npm run eval --workspace=apps/api",
     "test": "npm run test --workspace=apps/api",
     "lint": "npm run lint --workspace=apps/web"
   },

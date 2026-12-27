@@ -1,10 +1,24 @@
 import { randomUUID } from "node:crypto";
 import { Router } from "express";
 import { z } from "zod";
-import { prisma } from "./db.js";
-import { createBearerToken, hashPassword, hashToken, verifyPassword } from "./crypto.js";
-import { canonicalCity, canonicalDiet } from "./constants.js";
+import { runGenieTurn } from "./agent.js";
 import { publicProfile, requireAuth } from "./auth.js";
+import {
+  addToCart,
+  cancelOrder,
+  clearCart,
+  getMenu,
+  getOrderHistoryMemory,
+  listOrders,
+  placeOrder,
+  previewOrder,
+  searchRestaurants,
+  trackOrder,
+  viewCart,
+} from "./commerce.js";
+import { canonicalCity, canonicalDiet } from "./constants.js";
+import { createBearerToken, hashPassword, hashToken, verifyPassword } from "./crypto.js";
+import { prisma } from "./db.js";
 import { asyncHandler, HttpError } from "./http.js";
 import { handleMcpRequest } from "./mcp.js";
 
@@ -54,6 +68,26 @@ const evalTokenSchema = z.object({
   allergens: allergenItems.optional(),
   city: z.string().trim().min(1),
   budget: z.number().int().positive().max(100000).optional(),
+});
+
+const addToCartSchema = z.object({
+  dish_id: z.string().regex(/^D\d{4}$/, "dish_id must look like D0001."),
+  quantity: z.number().int().min(0).max(50).optional(),
+  replace: z.boolean().optional(),
+});
+
+const placeOrderSchema = z.object({
+  confirmation_id: z.string().min(1),
+  confirm_high_value: z.boolean().optional(),
+});
+
+const cancelOrderSchema = z.object({
+  reason: z.string().max(200).optional(),
+});
+
+const chatRequestSchema = z.object({
+  message: z.string().trim().min(1).max(2000),
+  sessionId: z.string().uuid().optional(),
 });
 
 function parseBody<T>(schema: z.ZodType<T>, body: unknown): T {
@@ -133,11 +167,26 @@ async function issueToken(userId: string) {
   return token;
 }
 
+function parseOptionalNumber(raw: unknown): number | undefined {
+  if (raw === undefined || raw === null || raw === "") return undefined;
+  const num = Number(raw);
+  return Number.isFinite(num) ? num : undefined;
+}
+
+function parseOptionalBool(raw: unknown): boolean | undefined {
+  if (raw === undefined || raw === null || raw === "") return undefined;
+  if (raw === "true" || raw === true) return true;
+  if (raw === "false" || raw === false) return false;
+  return undefined;
+}
+
 export const apiRouter = Router();
 
 apiRouter.get("/health", (_req, res) => {
   res.json({ status: "ok" });
 });
+
+// --- M1: Auth & Profile ---
 
 apiRouter.post(
   "/api/auth/signup",
@@ -292,6 +341,261 @@ apiRouter.post(
     res.status(200).json({ token });
   }),
 );
+
+// --- M2: Twiggy Commerce REST API ---
+
+apiRouter.get(
+  "/api/restaurants",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const data = await searchRestaurants(req.user!, {
+      query: typeof req.query.query === "string" ? req.query.query : undefined,
+      cuisine: typeof req.query.cuisine === "string" ? req.query.cuisine : undefined,
+      city: typeof req.query.city === "string" ? req.query.city : undefined,
+      veg_only: parseOptionalBool(req.query.veg_only),
+      jain_only: parseOptionalBool(req.query.jain_only),
+      min_rating: parseOptionalNumber(req.query.min_rating),
+      max_price: parseOptionalNumber(req.query.max_price),
+      max_eta_minutes: parseOptionalNumber(req.query.max_eta_minutes),
+      min_spice: parseOptionalNumber(req.query.min_spice),
+      max_spice: parseOptionalNumber(req.query.max_spice),
+      include_closed: parseOptionalBool(req.query.include_closed),
+      limit: parseOptionalNumber(req.query.limit),
+    });
+    res.json(data);
+  }),
+);
+
+apiRouter.get(
+  "/api/restaurants/:id/menu",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const data = await getMenu(req.user!, String(req.params.id));
+    res.json(data);
+  }),
+);
+
+apiRouter.get(
+  "/api/cart",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const cart = await viewCart(req.user!);
+    res.json({ cart });
+  }),
+);
+
+apiRouter.post(
+  "/api/cart/items",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const body = parseBody(addToCartSchema, req.body);
+    const result = await addToCart(req.user!, body);
+    res.json(result);
+  }),
+);
+
+apiRouter.delete(
+  "/api/cart/items/:dishId",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const result = await addToCart(req.user!, {
+      dish_id: String(req.params.dishId),
+      quantity: 0,
+    });
+    res.json(result);
+  }),
+);
+
+apiRouter.delete(
+  "/api/cart",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const cart = await clearCart(req.user!);
+    res.json({ cart });
+  }),
+);
+
+apiRouter.post(
+  "/api/orders/preview",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const preview = await previewOrder(req.user!);
+    res.json({ preview });
+  }),
+);
+
+apiRouter.post(
+  "/api/orders",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const body = parseBody(placeOrderSchema, req.body);
+    const order = await placeOrder(req.user!, body);
+    res.status(201).json({ order });
+  }),
+);
+
+apiRouter.get(
+  "/api/orders",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const orders = await listOrders(req.user!, parseOptionalNumber(req.query.limit));
+    res.json({ orders });
+  }),
+);
+
+apiRouter.get(
+  "/api/orders/:id",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const order = await trackOrder(req.user!, String(req.params.id));
+    res.json({ order });
+  }),
+);
+
+apiRouter.post(
+  "/api/orders/:id/cancel",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const body = parseBody(cancelOrderSchema, req.body ?? {});
+    const order = await cancelOrder(req.user!, {
+      order_id: String(req.params.id),
+      reason: body.reason,
+    });
+    res.json({ order });
+  }),
+);
+
+// --- G3: Live Order Tracking SSE Stream ---
+
+apiRouter.get(
+  "/api/orders/:id/stream",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const orderId = String(req.params.id);
+    // Validate ownership up front
+    const initial = await trackOrder(req.user!, orderId);
+
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.flushHeaders?.();
+
+    const sendEvent = (event: string, data: unknown) => {
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    sendEvent("order", initial);
+
+    if (initial.status === "DELIVERED" || initial.status === "CANCELLED") {
+      res.end();
+      return;
+    }
+
+    let lastStatus = initial.status;
+    const interval = setInterval(async () => {
+      try {
+        const latest = await trackOrder(req.user!, orderId);
+        if (latest.status !== lastStatus) {
+          lastStatus = latest.status;
+          sendEvent("order", latest);
+        } else {
+          res.write(": heartbeat\n\n");
+        }
+        if (latest.status === "DELIVERED" || latest.status === "CANCELLED") {
+          clearInterval(interval);
+          res.end();
+        }
+      } catch {
+        clearInterval(interval);
+        res.end();
+      }
+    }, 3000);
+
+    req.on("close", () => {
+      clearInterval(interval);
+    });
+  }),
+);
+
+// --- G2: Preference Memory ---
+
+apiRouter.get(
+  "/api/memory/usuals",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const memory = await getOrderHistoryMemory(req.user!);
+    res.json({ memory });
+  }),
+);
+
+// --- M4 & G1: Genie Agent Chat (JSON + SSE Streaming) ---
+
+apiRouter.get(
+  "/api/chat/sessions",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const sessions = await prisma.chatSession.findMany({
+      where: { userId: req.user!.id },
+      orderBy: { updatedAt: "desc" },
+      take: 15,
+      include: {
+        messages: { orderBy: { createdAt: "asc" } },
+      },
+    });
+    res.json({ sessions });
+  }),
+);
+
+apiRouter.post(
+  "/api/chat",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const body = parseBody(chatRequestSchema, req.body);
+    const result = await runGenieTurn({
+      user: req.user!,
+      message: body.message,
+      sessionId: body.sessionId,
+    });
+    res.json(result);
+  }),
+);
+
+apiRouter.post(
+  "/api/chat/stream",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const body = parseBody(chatRequestSchema, req.body);
+
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.flushHeaders?.();
+
+    const emit = (event: string, data: unknown) => {
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    try {
+      const result = await runGenieTurn({
+        user: req.user!,
+        message: body.message,
+        sessionId: body.sessionId,
+        onEvent: (ev) => {
+          emit(ev.type, ev);
+        },
+      });
+      emit("done", result);
+    } catch (error) {
+      emit("error", {
+        message: error instanceof Error ? error.message : "Genie encountered an error.",
+      });
+    } finally {
+      res.end();
+    }
+  }),
+);
+
+// --- M3: Remote Streamable HTTP MCP Server ---
 
 apiRouter.all(
   "/mcp",

@@ -1,87 +1,104 @@
 # Twiggy Genie
 
-Twiggy Genie is the India AI Open Round 2 build for ordering food from a Twiggy catalogue through a web account and an authenticated MCP server.
+**Twiggy Genie** is an AI-native food ordering platform built for **India AI Open Round 2 (AI Engineer — Build)**. It exposes Twiggy's 120-restaurant, 3,000-dish catalogue through a REST Commerce API, an authenticated remote **Streamable HTTP MCP server (`/mcp`)**, and **Genie**, a streaming conversational web agent with deterministic code-level guardrails.
 
-This repository currently contains **Gate A**: workspace foundation, dataset seeding, signup/login/profile, evaluation tokens, health, and MCP initialization plus tool discovery.
+---
 
-## What is in this gate
+## Feature Status
 
-- Next.js frontend for minimal signup, login, and progressive profile completion
-- Express API with Prisma and PostgreSQL
-- Idempotent seed of the official Twiggy Genie v1 dataset
-- Per-user bearer tokens
-- `POST /api/eval/token` returning `{ "token": "..." }` for a fresh isolated user
-- Authenticated `/mcp` endpoint using the official MCP TypeScript SDK and Streamable HTTP
+| Requirement | Status | Implementation |
+| --- | --- | --- |
+| **M1** Auth & Profile | Complete | Email/password signup & login (`scrypt`), SHA-256 bearer tokens, progressive profile (`diet`, `allergens`, `city`, `budget`, `deliveryAddress`), strict per-user isolation, `POST /api/eval/token` |
+| **M2** Commerce API | Complete | Idempotent dataset seed (`R001`–`R120`, `D0001`–`D3000`), filtered search, Haversine + prep-time ETA, closed-restaurant blocking, restart-safe order lifecycle simulator (`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`) |
+| **M3** Remote MCP Server | Complete | Streamable HTTP at `/mcp` (`@modelcontextprotocol/sdk`), per-user bearer auth, all 8 exact tools with Zod schemas, expiring cart-hashed `confirmation_id` |
+| **M4** Genie Web Agent | Complete | Multi-turn natural-language ordering over the same 8 MCP tools, clarifying questions on ambiguous prompts, live cart panel, mandatory preview & explicit confirmation before ordering |
+| **M5** Code-Level Guardrails | Complete | Deterministic checks in `guardrails.ts` for all 4 diets (`veg`, `jain`, `eggetarian`, `nonveg`), allergens, closed restaurants, >₹2,000 secondary confirmation, and prompt-injection sanitization |
+| **M6** End-to-End Evals | Complete | Reproducible `npm run eval` script running 25–40 sample intents from `data/intents.json` with task success, violation rate, tool calls, latency, and cost |
+| **G1** Streaming + Tool Trace | Complete | SSE streaming (`POST /api/chat/stream`) with expandable MCP tool-call trace cards in `/chat` |
+| **G2** Preference Memory | Complete | Past-order "Your Usuals" memory (`GET /api/memory/usuals`) injected into Genie & shown as quick-reorder chips |
+| **G3** Live Order Tracking | Complete | Live SSE order status updates (`GET /api/orders/:id/stream`) pushed into the Genie workspace |
+| **Bonus** Voice, Hinglish & Time-of-Day | Complete | Browser Web Speech API voice ordering (speech-in & speech-out), Hinglish conversational support, and IST time-of-day meal suggestions |
 
-Commerce search, carts, orders, Genie chat, and evaluations are later gates.
+---
 
-## Requirements
+## Local Setup
 
-- Node.js 20 or newer
-- PostgreSQL 16
+### Prerequisites
+- Node.js 20+
+- PostgreSQL 16+ (or a Neon connection string)
 
-## Local setup
+### Steps
+1. Copy environment templates:
+   ```bash
+   cp .env.example apps/api/.env
+   cp apps/web/.env.example apps/web/.env.local
+   ```
+2. Update `DATABASE_URL` (and `TEST_DATABASE_URL` for tests) in `apps/api/.env`, and optionally add `GEMINI_API_KEY` (or `GROQ_API_KEY` / `OPENROUTER_API_KEY`). If no LLM key is set, Genie runs using its built-in deterministic MCP tool-calling engine.
+3. Install dependencies, run migrations, seed the dataset, and start both apps:
+   ```bash
+   npm install
+   npm run db:generate
+   npm run db:migrate
+   npm run db:seed
+   npm run dev:api
+   npm run dev:web
+   ```
+- **API & MCP Server**: `http://127.0.0.1:43124` (health at `/health`, MCP at `/mcp`)
+- **Web App (Genie)**: `http://127.0.0.1:43123` (proxies `/api/*`, `/health`, and `/mcp` to the API)
 
-1. Create databases and copy environment files:
+---
 
-```bash
-cp .env.example apps/api/.env
-cp apps/web/.env.example apps/web/.env.local
-```
+## Getting a Test / Evaluation Token & Connecting via MCP
 
-2. Point `DATABASE_URL` and `TEST_DATABASE_URL` at local PostgreSQL databases.
-
-3. Install, migrate, seed, and run:
-
-```bash
-npm install
-npm run db:generate
-npm run db:migrate
-npm run db:seed
-npm run dev:api
-npm run dev:web
-```
-
-The API listens on [http://127.0.0.1:43124](http://127.0.0.1:43124). The web app listens on [http://127.0.0.1:43123](http://127.0.0.1:43123) and proxies `/api` and `/health` to the API so browser writes stay same-origin.
-
-## Useful commands
-
-```bash
-npm test
-npm run build
-```
-
-## Evaluation token
-
+### 1. Mint a fresh isolated test token
 ```bash
 curl -s http://127.0.0.1:43124/api/eval/token \
   -H 'content-type: application/json' \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 ```
+Response:
+```json
+{"token":"<bearer-token>"}
+```
 
-The response is exactly `{ "token": "..." }`. Send that value as `Authorization: Bearer <token>` to `/mcp`.
+### 2. Connect from MCP Inspector / Claude Desktop / Cursor
+Point any Streamable HTTP MCP client at `<API_OR_WEB_ORIGIN>/mcp` with header:
+```http
+Authorization: Bearer <bearer-token>
+```
+Exposed MCP tools (exact required names):
+`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`.
 
-## Dataset
+### 3. Web App Test Account
+Sign up directly on `/signup` with any email and an 8+ character password, then set diet, allergens, city, budget, and delivery address on `/profile` and open `/chat`.
 
-Official files live in `data/`:
+---
 
-- `restaurants.json` / `restaurants.csv`: 120 restaurants, IDs `R001`–`R120`
-- `dishes.json` / `dishes.csv`: 3,000 dishes, IDs `D0001`–`D3000`
-- `intents.json`: 40 sample intents, unused until the eval gate
+## Testing & Evaluations (M6)
 
-Restaurant descriptions are stored as untrusted data. Some rows contain prompt-injection text.
+Run unit + integration tests (Gate A + Commerce + MCP + Guardrails + Genie):
+```bash
+npm test
+```
+
+Run the M6 evaluation harness against a running server (defaults to all 40 intents in `data/intents.json`; override with `EVAL_BASE_URL` or `EVAL_LIMIT=25`):
+```bash
+EVAL_BASE_URL="http://127.0.0.1:43124" npm run eval
+```
+The script creates an isolated eval user per intent via `POST /api/eval/token`, executes the intent through Genie, verifies diet, allergen, budget, confirmation, clarifying-question, high-value (>₹2,000), and prompt-injection expectations, and writes `eval-results.json`.
+
+> **Note on Eval Numbers:** Run `EVAL_BASE_URL="<your-live-or-local-url>" npm run eval` after starting/deploying the server and paste the printed summary table here before final submission so the reported metrics reflect your exact live deployment and LLM provider.
+
+---
 
 ## Deployment
 
-Frontend: deploy `apps/web` to Vercel and set `API_PROXY_TARGET` to the public API origin so the browser keeps calling same-origin `/api` routes.
+- **Database**: Neon PostgreSQL (`DATABASE_URL`).
+- **Backend (`apps/api`)**: Render Web Service via `render.yaml` (`npm install && npm run db:generate && npm run build --workspace=apps/api`; start command runs `db:migrate`, idempotent `db:seed`, and `start`). Set `DATABASE_URL`, `WEB_ORIGIN`, and `GEMINI_API_KEY` (or `GROQ_API_KEY`).
+- **Frontend (`apps/web`)**: Vercel with root directory `apps/web` and `API_PROXY_TARGET` set to the Render API origin.
 
-Backend: deploy with `render.yaml` or `apps/api/Dockerfile`. The Blueprint uses the free web-service plan and expects Neon as the external PostgreSQL database. Set `DATABASE_URL` to the Neon connection string and set `WEB_ORIGIN`. The start command runs migrations and the idempotent seed.
+---
 
-Hosting credentials are not available in this environment, so a live deploy has not been verified.
-
-Signup needs only email and password. Name is optional. Diet, allergies, city, budget, and delivery address stay unknown until they are confirmed on the profile page. Unconfirmed allergies are returned as `null`, not as an empty list.
-
-## Honest limits
-
-- MCP tools are registered so clients can discover them. Their commerce behaviour is not implemented in Gate A.
-- No live restaurant, payment, or courier integration exists. Later ordering is a simulator.
+## Documentation
+- [ARCHITECTURE.md](./ARCHITECTURE.md) — System diagram, data model, guardrail design, and trade-offs.
+- [AI_USAGE.md](./AI_USAGE.md) — Transparent log of AI tools used during development.
