@@ -6,6 +6,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { api, getToken } from "@/lib/api";
 
 type RestaurantSummary = {
@@ -22,6 +29,12 @@ type RestaurantSummary = {
   starting_price: number | null;
   safe_dish_count: number;
 };
+
+const DIET_FILTER_LABELS = {
+  all: "All dishes",
+  veg: "Veg",
+  nonveg: "Non-veg",
+} as const;
 
 type MenuDish = {
   id: string;
@@ -43,11 +56,13 @@ export default function CataloguePage() {
   const [city, setCity] = useState("");
   const [cuisine, setCuisine] = useState("");
   const [maxPrice, setMaxPrice] = useState("");
+  const [dietFilter, setDietFilter] = useState<"all" | "veg" | "nonveg">("all");
   const [restaurants, setRestaurants] = useState<RestaurantSummary[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [menuDishes, setMenuDishes] = useState<MenuDish[]>([]);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const visibleDishes = menuDishes.filter((dish) => dishMatchesDietFilter(dish, dietFilter));
 
   useEffect(() => {
     const token = getToken();
@@ -57,7 +72,13 @@ export default function CataloguePage() {
     }
   }, []);
 
-  async function fetchRestaurants() {
+  function dishMatchesDietFilter(dish: MenuDish, filter: "all" | "veg" | "nonveg") {
+    if (filter === "veg") return dish.veg_type === "veg";
+    if (filter === "nonveg") return dish.veg_type !== "veg";
+    return true;
+  }
+
+  async function fetchRestaurants(nextFilter: "all" | "veg" | "nonveg" = dietFilter) {
     setLoading(true);
     setStatusMsg(null);
     try {
@@ -66,9 +87,15 @@ export default function CataloguePage() {
       if (city.trim()) qs.set("city", city.trim());
       if (cuisine.trim()) qs.set("cuisine", cuisine.trim());
       if (maxPrice.trim()) qs.set("max_price", maxPrice.trim());
+      if (nextFilter === "veg") qs.set("veg_only", "true");
+      if (nextFilter === "nonveg") qs.set("nonveg_only", "true");
       qs.set("limit", "20");
       const data = await api<{ restaurants: RestaurantSummary[] }>(`/api/restaurants?${qs.toString()}`);
       setRestaurants(data.restaurants);
+      if (selectedId && !data.restaurants.some((restaurant) => restaurant.id === selectedId)) {
+        setSelectedId(null);
+        setMenuDishes([]);
+      }
     } catch (err) {
       setStatusMsg(err instanceof Error ? err.message : "Could not load restaurants.");
     } finally {
@@ -117,8 +144,8 @@ export default function CataloguePage() {
         <div>
           <h1 className="text-2xl font-semibold">Twiggy Catalogue</h1>
           <p className="text-sm text-muted-foreground">
-            Filter open restaurants by city, cuisine, and budget. Safety guardrails highlight any
-            dish that conflicts with your diet or allergens.
+            Filter open restaurants by city, cuisine, veg or non-veg, and budget. Safety guardrails
+            highlight any dish that conflicts with your diet or allergens.
           </p>
         </div>
         <Link href="/chat">
@@ -127,7 +154,7 @@ export default function CataloguePage() {
       </div>
 
       <form
-        className="grid gap-3 rounded-xl border bg-card p-4 sm:grid-cols-5"
+        className="grid gap-3 rounded-xl border bg-card p-4 sm:grid-cols-2 lg:grid-cols-6"
         onSubmit={(e) => {
           e.preventDefault();
           void fetchRestaurants();
@@ -137,6 +164,29 @@ export default function CataloguePage() {
         <Input placeholder="City (e.g. Bengaluru)" value={city} onChange={(e) => setCity(e.target.value)} />
         <Input placeholder="Cuisine (e.g. Biryani)" value={cuisine} onChange={(e) => setCuisine(e.target.value)} />
         <Input placeholder="Max price ₹" value={maxPrice} onChange={(e) => setMaxPrice(e.target.value)} />
+        <Select
+          value={dietFilter}
+          onValueChange={(value) => {
+            if (value !== "all" && value !== "veg" && value !== "nonveg") return;
+            setDietFilter(value);
+            void fetchRestaurants(value);
+          }}
+        >
+          <SelectTrigger aria-label="Filter by veg or non-veg" className="w-full">
+            <SelectValue>
+              {(value: string | null) =>
+                value === "veg" || value === "nonveg" || value === "all"
+                  ? DIET_FILTER_LABELS[value]
+                  : DIET_FILTER_LABELS.all
+              }
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All dishes</SelectItem>
+            <SelectItem value="veg">Veg</SelectItem>
+            <SelectItem value="nonveg">Non-veg</SelectItem>
+          </SelectContent>
+        </Select>
         <Button type="submit" disabled={loading}>
           {loading ? "Searching…" : "Filter"}
         </Button>
@@ -148,6 +198,13 @@ export default function CataloguePage() {
 
       <div className="grid gap-6 lg:grid-cols-[360px_1fr]">
         <div className="space-y-3">
+          {restaurants.length === 0 && !loading ? (
+            <Card>
+              <CardContent className="py-12 text-center text-sm text-muted-foreground">
+                No open restaurants match these filters. Try All dishes, another city, or a wider budget.
+              </CardContent>
+            </Card>
+          ) : null}
           {restaurants.map((r) => (
             <Card
               key={r.id}
@@ -177,9 +234,15 @@ export default function CataloguePage() {
                 Select a restaurant on the left to inspect its menu and safety badges.
               </CardContent>
             </Card>
+          ) : visibleDishes.length === 0 ? (
+            <Card>
+              <CardContent className="py-12 text-center text-sm text-muted-foreground">
+                No dishes match the current veg or non-veg filter at this restaurant.
+              </CardContent>
+            </Card>
           ) : (
             <div className="grid gap-3 sm:grid-cols-2">
-              {menuDishes.map((d) => (
+              {visibleDishes.map((d) => (
                 <Card key={d.id} className={!d.safe_for_user ? "opacity-75" : ""}>
                   <CardHeader className="pb-2">
                     <CardTitle className="flex items-center justify-between text-sm">

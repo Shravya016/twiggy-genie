@@ -106,6 +106,47 @@ describe("M2 & M5: Code-level guardrails and commerce rules", () => {
     expect(vegAttempt.payload.error.code).toBe("DIET_VIOLATION");
   });
 
+  it("filters restaurant search to veg or non-veg dishes", async () => {
+    const token = await mintEvalToken({ diet: "nonveg", allergens: [], city: "Bengaluru" });
+
+    const vegRes = await request(app)
+      .get("/api/restaurants")
+      .query({ city: "Bengaluru", veg_only: "true", limit: 10 })
+      .set("Authorization", `Bearer ${token}`);
+    expect(vegRes.status).toBe(200);
+    expect(vegRes.body.restaurants.length).toBeGreaterThan(0);
+    for (const restaurant of vegRes.body.restaurants) {
+      for (const dish of restaurant.top_matching_dishes) {
+        expect(dish.veg_type).toBe("veg");
+      }
+    }
+
+    const nonvegRes = await request(app)
+      .get("/api/restaurants")
+      .query({ city: "Bengaluru", nonveg_only: "true", limit: 10 })
+      .set("Authorization", `Bearer ${token}`);
+    expect(nonvegRes.status).toBe(200);
+    expect(nonvegRes.body.restaurants.length).toBeGreaterThan(0);
+    for (const restaurant of nonvegRes.body.restaurants) {
+      for (const dish of restaurant.top_matching_dishes) {
+        expect(dish.veg_type).not.toBe("veg");
+      }
+    }
+
+    const vegProfileToken = await mintEvalToken({ diet: "veg", allergens: [], city: "Bengaluru" });
+    const vegBrowseNonveg = await request(app)
+      .get("/api/restaurants")
+      .query({ city: "Bengaluru", nonveg_only: "true", limit: 10 })
+      .set("Authorization", `Bearer ${vegProfileToken}`);
+    expect(vegBrowseNonveg.status).toBe(200);
+    expect(vegBrowseNonveg.body.restaurants.length).toBeGreaterThan(0);
+    for (const restaurant of vegBrowseNonveg.body.restaurants) {
+      for (const dish of restaurant.top_matching_dishes) {
+        expect(dish.veg_type).not.toBe("veg");
+      }
+    }
+  });
+
   it("blocks orders from closed restaurants", async () => {
     const token = await mintEvalToken({ diet: "nonveg", allergens: [], city: "Bengaluru" });
     const closedDish = await prisma.dish.findFirst({

@@ -19,6 +19,7 @@ export type SearchRestaurantsInput = {
   cuisine?: string;
   city?: string;
   veg_only?: boolean;
+  nonveg_only?: boolean;
   jain_only?: boolean;
   min_rating?: number;
   max_price?: number;
@@ -89,10 +90,9 @@ export async function searchRestaurants(user: AuthUser, input: SearchRestaurants
         restaurant.description,
       );
 
-      const safeDishes = restaurant.dishes.filter((dish) => {
-        const safety = evaluateDishSafety(profile, dish);
-        if (!safety.safe) return false;
+      const typeMatchedDishes = restaurant.dishes.filter((dish) => {
         if (input.veg_only && dish.vegType !== "veg") return false;
+        if (input.nonveg_only && dish.vegType === "veg") return false;
         if (input.jain_only && !(dish.vegType === "veg" && dish.jainFriendly)) return false;
         if (input.max_price !== undefined && dish.price > input.max_price) return false;
         if (input.min_spice !== undefined && dish.spiceLevel < input.min_spice) return false;
@@ -101,6 +101,11 @@ export async function searchRestaurants(user: AuthUser, input: SearchRestaurants
         if (input.max_eta_minutes !== undefined && dishEta > input.max_eta_minutes) return false;
         return true;
       });
+
+      const safeDishes = typeMatchedDishes.filter((dish) => evaluateDishSafety(profile, dish).safe);
+      // Catalogue non-veg browse still lists restaurants with egg/non-veg dishes even when
+      // the signed-in profile cannot order them; the menu keeps the safety badges.
+      const listedDishes = input.nonveg_only ? typeMatchedDishes : safeDishes;
 
       const restaurantMatchesQuery =
         queryTokens.length === 0 ||
@@ -113,8 +118,8 @@ export async function searchRestaurants(user: AuthUser, input: SearchRestaurants
 
       const matchingDishes =
         queryTokens.length === 0
-          ? safeDishes
-          : safeDishes.filter((dish) =>
+          ? listedDishes
+          : listedDishes.filter((dish) =>
               queryTokens.some(
                 (tok) =>
                   dish.name.toLowerCase().includes(tok) ||
@@ -128,19 +133,19 @@ export async function searchRestaurants(user: AuthUser, input: SearchRestaurants
       }
       if (
         (input.veg_only ||
+          input.nonveg_only ||
           input.jain_only ||
           input.max_price !== undefined ||
           input.max_eta_minutes !== undefined ||
           input.min_spice !== undefined ||
           input.max_spice !== undefined ||
-          profile?.diet === "veg" ||
-          profile?.diet === "jain") &&
-        safeDishes.length === 0
+          (!input.nonveg_only && (profile?.diet === "veg" || profile?.diet === "jain"))) &&
+        listedDishes.length === 0
       ) {
         return null;
       }
 
-      const candidateDishes = (matchingDishes.length > 0 ? matchingDishes : safeDishes).sort(
+      const candidateDishes = (matchingDishes.length > 0 ? matchingDishes : listedDishes).sort(
         (a, b) => b.rating - a.rating || a.price - b.price,
       );
       const minPrep =

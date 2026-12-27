@@ -38,7 +38,7 @@ flowchart LR
 
 2. **Twiggy Commerce API (`src/commerce.ts`, `src/routes.ts`)**:
    - Seeded idempotently with original IDs (`R001`–`R120`, `D0001`–`D3000`).
-   - Search filters by `city`, `cuisine`, `query`, `veg_only`, `jain_only`, `min_rating`, `max_price`, `min_spice`, `max_spice`, `max_eta_minutes`, and `include_closed` (defaults to open restaurants only).
+   - Search filters by `city`, `cuisine`, `query`, `veg_only`, `nonveg_only`, `jain_only`, `min_rating`, `max_price`, `min_spice`, `max_spice`, `max_eta_minutes`, and `include_closed` (defaults to open restaurants only).
    - **Delivery ETA**: `prep_minutes + travel_minutes`, where `travel_minutes` is computed via Haversine distance from the user's city coordinates (+ deterministic address hash offset) to the restaurant's `(lat, lng)` at realistic urban delivery speeds (~20 km/h + 5 min buffer, clamped 8–35 min).
    - **Order Lifecycle Simulator**: Stateless, restart-safe time progression (`PLACED` 0–15s → `ACCEPTED` 15–35s → `PREPARING` 35–70s → `OUT_FOR_DELIVERY` 70–110s → `DELIVERED` 110s+), persisted back to Postgres on read and pushed live to the UI via SSE (`GET /api/orders/:id/stream`). Orders can only be cancelled in `PLACED` or `ACCEPTED`.
 

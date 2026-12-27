@@ -353,6 +353,7 @@ apiRouter.get(
       cuisine: typeof req.query.cuisine === "string" ? req.query.cuisine : undefined,
       city: typeof req.query.city === "string" ? req.query.city : undefined,
       veg_only: parseOptionalBool(req.query.veg_only),
+      nonveg_only: parseOptionalBool(req.query.nonveg_only),
       jain_only: parseOptionalBool(req.query.jain_only),
       min_rating: parseOptionalNumber(req.query.min_rating),
       max_price: parseOptionalNumber(req.query.max_price),
