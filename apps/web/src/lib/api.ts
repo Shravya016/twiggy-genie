@@ -144,49 +144,77 @@ export async function streamGenieChat(
     onError?: (message: string) => void;
   },
 ) {
-  const token = getToken();
-  const response = await fetch(`${API_URL}/api/chat/stream`, {
+  try {
+    const token = getToken();
+    const response = await fetch(`${API_URL}/api/chat/stream`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(params),
+    });
+
+    if (!response.ok || !response.body) {
+      throw new Error("Stream unavailable");
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let gotDone = false;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const chunks = buffer.split("\n\n");
+      buffer = chunks.pop() ?? "";
+
+      for (const chunk of chunks) {
+        let eventName = "message";
+        let dataLine = "";
+        for (const line of chunk.split("\n")) {
+          if (line.startsWith("event:")) eventName = line.slice(6).trim();
+          else if (line.startsWith("data:")) dataLine += line.slice(5).trim();
+        }
+        if (!dataLine) continue;
+        const parsed = JSON.parse(dataLine);
+        if (eventName === "tool_start") handlers.onToolStart?.(parsed);
+        else if (eventName === "tool_result") handlers.onToolResult?.(parsed);
+        else if (eventName === "token") handlers.onToken?.(parsed);
+        else if (eventName === "cart_update") handlers.onCartUpdate?.(parsed);
+        else if (eventName === "order_update") handlers.onOrderUpdate?.(parsed);
+        else if (eventName === "done") {
+          gotDone = true;
+          handlers.onDone?.(parsed);
+        } else if (eventName === "error") {
+          handlers.onError?.(parsed.message ?? "Streaming error.");
+        }
+      }
+    }
+
+    if (gotDone) return;
+  } catch {
+    // Fall back to non-streaming JSON endpoint if proxy drops SSE
+  }
+
+  const data = await api<{
+    sessionId: string;
+    reply: string;
+    toolCalls: ToolTrace[];
+    cart: CartView;
+    activeOrder: OrderView | null;
+  }>("/api/chat", {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
     body: JSON.stringify(params),
   });
 
-  if (!response.ok || !response.body) {
-    const err = (await response.json().catch(() => ({}))) as { error?: { message?: string } };
-    throw new Error(err.error?.message ?? "Could not reach Genie.");
+  for (const trace of data.toolCalls ?? []) {
+    handlers.onToolResult?.({ trace });
   }
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-
-    const chunks = buffer.split("\n\n");
-    buffer = chunks.pop() ?? "";
-
-    for (const chunk of chunks) {
-      let eventName = "message";
-      let dataLine = "";
-      for (const line of chunk.split("\n")) {
-        if (line.startsWith("event:")) eventName = line.slice(6).trim();
-        else if (line.startsWith("data:")) dataLine += line.slice(5).trim();
-      }
-      if (!dataLine) continue;
-      const parsed = JSON.parse(dataLine);
-      if (eventName === "tool_start") handlers.onToolStart?.(parsed);
-      else if (eventName === "tool_result") handlers.onToolResult?.(parsed);
-      else if (eventName === "token") handlers.onToken?.(parsed);
-      else if (eventName === "cart_update") handlers.onCartUpdate?.(parsed);
-      else if (eventName === "order_update") handlers.onOrderUpdate?.(parsed);
-      else if (eventName === "done") handlers.onDone?.(parsed);
-      else if (eventName === "error") handlers.onError?.(parsed.message ?? "Streaming error.");
-    }
-  }
+  if (data.cart) handlers.onCartUpdate?.({ cart: data.cart });
+  if (data.activeOrder) handlers.onOrderUpdate?.({ order: data.activeOrder });
+  handlers.onDone?.(data);
 }
