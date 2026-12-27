@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
   ChevronDown,
@@ -98,6 +98,7 @@ export default function GenieChatPage() {
   ]);
 
   useEffect(() => {
+    setQuickPrompts(getTimePrompts());
     const token = getToken();
     if (!token) {
       setSignedIn(false);
