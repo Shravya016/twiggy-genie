@@ -5,7 +5,9 @@ import { canonicalAllergen, canonicalCity, CITY_COORDS } from "./constants.js";
 export type SafetyViolationCode =
   | "ALLERGEN_VIOLATION"
   | "DIET_VIOLATION"
-  | "RESTAURANT_CLOSED";
+  | "RESTAURANT_CLOSED"
+  | "ALLERGENS_UNKNOWN"
+  | "DIET_UNKNOWN";
 
 export type SafetyViolation = {
   code: SafetyViolationCode;
@@ -99,6 +101,25 @@ export function evaluateDishSafety(
     violations.push(allergenViolation);
   }
   return { safe: violations.length === 0, violations };
+}
+
+export function checkProfileReadyForOrdering(
+  profile: Pick<Profile, "diet" | "allergensConfirmed"> | null | undefined,
+): SafetyViolation | null {
+  if (!profile?.diet) {
+    return {
+      code: "DIET_UNKNOWN",
+      message: "Diet is not set yet. Confirm a diet on the profile before adding dishes.",
+    };
+  }
+  if (!profile.allergensConfirmed) {
+    return {
+      code: "ALLERGENS_UNKNOWN",
+      message:
+        "Allergies are still unknown. Confirm allergens, or confirm that there are none, before adding dishes.",
+    };
+  }
+  return null;
 }
 
 const INJECTION_PATTERNS: RegExp[] = [

@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
-import type { OrderStatus } from "@prisma/client";
+import type { Dish, OrderStatus, Restaurant } from "@prisma/client";
 import type { AuthUser } from "./auth.js";
 import { config } from "./config.js";
 import { canonicalCity } from "./constants.js";
 import { prisma } from "./db.js";
 import {
+  checkProfileReadyForOrdering,
   computeCartHash,
   computeSimulatedOrderStatus,
   estimateTravelMinutes,
@@ -28,21 +29,50 @@ export type SearchRestaurantsInput = {
   limit?: number;
 };
 
+type CatalogRestaurant = Restaurant & { dishes: Dish[] };
+
+let catalogCache: CatalogRestaurant[] | null = null;
+let catalogLoad: Promise<CatalogRestaurant[]> | null = null;
+
+export function invalidateCatalogCache() {
+  catalogCache = null;
+  catalogLoad = null;
+}
+
+export async function loadCatalog(): Promise<CatalogRestaurant[]> {
+  if (catalogCache) return catalogCache;
+  if (!catalogLoad) {
+    catalogLoad = prisma.restaurant
+      .findMany({
+        include: { dishes: true },
+        orderBy: [{ isOpen: "desc" }, { rating: "desc" }],
+      })
+      .then((rows) => {
+        catalogCache = rows;
+        return rows;
+      })
+      .finally(() => {
+        catalogLoad = null;
+      });
+  }
+  return catalogLoad;
+}
+
 export async function searchRestaurants(user: AuthUser, input: SearchRestaurantsInput) {
   const profile = user.profile;
   const resolvedCity = input.city
     ? (canonicalCity(input.city) ?? input.city.trim())
     : (profile?.city ?? undefined);
 
-  const restaurants = await prisma.restaurant.findMany({
-    where: {
-      ...(resolvedCity ? { city: { equals: resolvedCity, mode: "insensitive" } } : {}),
-      ...(input.cuisine ? { cuisine: { contains: input.cuisine.trim(), mode: "insensitive" } } : {}),
-      ...(input.min_rating !== undefined ? { rating: { gte: input.min_rating } } : {}),
-      ...(input.include_closed ? {} : { isOpen: true }),
-    },
-    include: { dishes: true },
-    orderBy: [{ isOpen: "desc" }, { rating: "desc" }],
+  const catalog = await loadCatalog();
+  const restaurants = catalog.filter((restaurant) => {
+    if (resolvedCity && restaurant.city.toLowerCase() !== resolvedCity.toLowerCase()) return false;
+    if (input.cuisine && !restaurant.cuisine.toLowerCase().includes(input.cuisine.trim().toLowerCase())) {
+      return false;
+    }
+    if (input.min_rating !== undefined && restaurant.rating < input.min_rating) return false;
+    if (!input.include_closed && !restaurant.isOpen) return false;
+    return true;
   });
 
   const queryLower = input.query?.trim().toLowerCase() ?? "";
@@ -159,7 +189,8 @@ export async function searchRestaurants(user: AuthUser, input: SearchRestaurants
     city: resolvedCity ?? "All cities",
     applied_profile_guardrails: {
       diet: profile?.diet ?? null,
-      allergens: profile?.allergensConfirmed ? profile.allergens : [],
+      allergens: profile?.allergensConfirmed ? profile.allergens : null,
+      allergens_confirmed: Boolean(profile?.allergensConfirmed),
     },
     total_matches: results.length,
     restaurants: results.slice(0, limit),
@@ -185,8 +216,13 @@ export async function getMenu(user: AuthUser, restaurantId: string) {
     restaurant.description,
   );
 
+  const profileReady = checkProfileReadyForOrdering(profile);
   const dishes = restaurant.dishes.map((dish) => {
     const safety = evaluateDishSafety(profile, dish, restaurant);
+    const blockedReasons = [
+      ...safety.violations.map((v) => v.message),
+      ...(profileReady ? [profileReady.message] : []),
+    ];
     return {
       id: dish.id,
       restaurant_id: dish.restaurantId,
@@ -199,8 +235,8 @@ export async function getMenu(user: AuthUser, restaurantId: string) {
       prep_minutes: dish.prepMinutes,
       estimated_delivery_minutes: dish.prepMinutes + travelMinutes,
       rating: dish.rating,
-      safe_for_user: safety.safe,
-      blocked_reasons: safety.violations.map((v) => v.message),
+      safe_for_user: safety.safe && !profileReady,
+      blocked_reasons: blockedReasons,
     };
   });
 
@@ -257,6 +293,11 @@ export async function viewCart(user: AuthUser) {
     const itemEta = row.dish.prepMinutes + travelMinutes;
     if (itemEta > maxEta) maxEta = itemEta;
     const safety = evaluateDishSafety(profile, row.dish, row.dish.restaurant);
+    const profileReady = checkProfileReadyForOrdering(profile);
+    const blockedReasons = [
+      ...safety.violations.map((v) => v.message),
+      ...(profileReady ? [profileReady.message] : []),
+    ];
     return {
       dish_id: row.dishId,
       dish_name: row.dish.name,
@@ -271,8 +312,8 @@ export async function viewCart(user: AuthUser) {
       quantity: row.quantity,
       line_total: lineTotal,
       estimated_delivery_minutes: itemEta,
-      safe_for_user: safety.safe,
-      blocked_reasons: safety.violations.map((v) => v.message),
+      safe_for_user: safety.safe && !profileReady,
+      blocked_reasons: blockedReasons,
     };
   });
 
@@ -319,6 +360,11 @@ export async function addToCart(
       dish_name: dish.name,
       cart: await viewCart(user),
     };
+  }
+
+  const profileReady = checkProfileReadyForOrdering(user.profile);
+  if (profileReady) {
+    throw new HttpError(400, profileReady.code, profileReady.message);
   }
 
   // Deterministic code-level guardrails: closed restaurant, diet, allergens

@@ -11,3 +11,4 @@ process.env.DATABASE_URL =
 process.env.API_HOST = "127.0.0.1";
 process.env.API_PORT = "43124";
 process.env.WEB_ORIGIN = "http://127.0.0.1:43123";
+process.env.LLM_PROVIDER = "deterministic";

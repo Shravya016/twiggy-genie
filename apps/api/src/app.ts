@@ -7,9 +7,19 @@ import { apiRouter } from "./routes.js";
 export function createApp() {
   const app = express();
   app.disable("x-powered-by");
+  const allowedOrigins = Array.from(
+    new Set(
+      [
+        ...config.webOrigin.split(",").map((origin) => origin.trim()),
+        "http://localhost:43123",
+        "http://127.0.0.1:43123",
+        "https://twiggy-genie-ivory-eight.vercel.app",
+      ].filter(Boolean),
+    ),
+  );
   app.use(
     cors({
-      origin: [config.webOrigin, "http://localhost:43123", "http://127.0.0.1:43123"],
+      origin: allowedOrigins,
       allowedHeaders: ["Content-Type", "Authorization", "Accept", "mcp-session-id", "mcp-protocol-version"],
       exposedHeaders: ["mcp-session-id"],
     }),

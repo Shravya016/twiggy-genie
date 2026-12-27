@@ -230,4 +230,54 @@ describe("M4: Genie agent multi-turn ordering and clarifying questions", () => {
     expect(confirmReq.body.activeOrder).not.toBeNull();
     expect(confirmReq.body.activeOrder.status).toBe("PLACED");
   });
+
+  it("does not add items when the user only asks to find a dish or view the cart", async () => {
+    const token = await mintEvalToken({ diet: "veg", allergens: ["peanut"], city: "Bengaluru" });
+
+    const findReq = await request(app)
+      .post("/api/chat")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ message: "Find a vegetarian dosa under 300 rupees" });
+    expect(findReq.status).toBe(200);
+    expect(findReq.body.cart.items).toHaveLength(0);
+    expect(findReq.body.reply.toLowerCase()).toContain("dosa");
+    expect(findReq.body.toolCalls.some((call: { name: string }) => call.name === "add_to_cart")).toBe(
+      false,
+    );
+
+    const cartReq = await request(app)
+      .post("/api/chat")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ sessionId: findReq.body.sessionId, message: "Show my cart" });
+    expect(cartReq.status).toBe(200);
+    expect(cartReq.body.cart.items).toHaveLength(0);
+    expect(cartReq.body.reply.toLowerCase()).toContain("empty");
+  });
+});
+
+describe("Progressive profile safety", () => {
+  it("does not treat unknown allergies as no allergies when adding to the cart", async () => {
+    const signup = await request(app).post("/api/auth/signup").send({
+      email: `unknown-allergy-${Date.now()}@example.com`,
+      password: "correct-horse",
+      name: "Unknown Allergy",
+      diet: "veg",
+      city: "Bengaluru",
+    });
+    expect(signup.status).toBe(201);
+    expect(signup.body.profile.allergensConfirmed).toBe(false);
+    expect(signup.body.profile.allergens).toBeNull();
+
+    const dish = await prisma.dish.findFirst({
+      where: { vegType: "veg", restaurant: { isOpen: true } },
+    });
+    expect(dish).not.toBeNull();
+
+    const blocked = await request(app)
+      .post("/api/cart/items")
+      .set("Authorization", `Bearer ${signup.body.token}`)
+      .send({ dish_id: dish!.id, quantity: 1 });
+    expect(blocked.status).toBe(400);
+    expect(blocked.body.error.code).toBe("ALLERGENS_UNKNOWN");
+  });
 });

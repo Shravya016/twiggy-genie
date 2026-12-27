@@ -3,6 +3,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { prisma } from "./db.js";
 import { config } from "./config.js";
+import { invalidateCatalogCache } from "./commerce.js";
 
 type RestaurantRecord = {
   id: string;
@@ -42,6 +43,8 @@ export async function seedCatalog(dataDir = config.dataDir) {
   if (existingRestaurants === 120 && existingDishes === 3000) {
     return { restaurantCount: existingRestaurants, dishCount: existingDishes };
   }
+
+  invalidateCatalogCache();
 
   const restaurants = await readJson<RestaurantRecord[]>(path.join(dataDir, "restaurants.json"));
   const dishes = await readJson<DishRecord[]>(path.join(dataDir, "dishes.json"));
@@ -102,6 +105,7 @@ export async function seedCatalog(dataDir = config.dataDir) {
 
   const restaurantCount = await prisma.restaurant.count();
   const dishCount = await prisma.dish.count();
+  invalidateCatalogCache();
   return { restaurantCount, dishCount };
 }
 

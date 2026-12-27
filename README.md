@@ -96,6 +96,14 @@ The script creates an isolated eval user per intent via `POST /api/eval/token`, 
 - **Database**: Neon PostgreSQL (`DATABASE_URL`).
 - **Backend (`apps/api`)**: Render Web Service via `render.yaml` (`npm install && npm run db:generate && npm run build --workspace=apps/api`; start command runs `db:migrate`, idempotent `db:seed`, and `start`). Set `DATABASE_URL`, `WEB_ORIGIN`, and `GEMINI_API_KEY` (or `GROQ_API_KEY`).
 - **Frontend (`apps/web`)**: Vercel with root directory `apps/web` and `API_PROXY_TARGET` set to the Render API origin.
+- **Live URLs**: Web `https://twiggy-genie-ivory-eight.vercel.app`, API `https://twiggy-genie-api-401w.onrender.com`.
+
+## Known drawbacks
+
+- Render's free web service sleeps after idle time, and Neon free compute can scale to zero. The first request after a pause can take several seconds while the API and database wake up.
+- Genie chat latency is dominated by the LLM tool loop. Browse and cart-view turns now skip cart mutations, but a live Gemini reply can still take several seconds.
+- Catalogue search is cached in API memory after boot. A cold process still pays one full catalogue load.
+- Direct browser calls to the Render origin need CORS. The Vercel app talks to the API through a same-origin proxy, which is the supported path.
 
 ---
 

@@ -72,7 +72,7 @@ export const MCP_TOOL_DEFINITIONS = [
   {
     name: "search_restaurants",
     description:
-      "Search open Twiggy restaurants and matching safe dishes using cuisine, city, diet, price, spice, rating, and delivery ETA filters.",
+      "Search open Twiggy restaurants and matching safe dishes using cuisine, city, diet, price, spice, rating, and delivery ETA filters. Use this for find/show/browse requests. Do not add to the cart unless the user asked to order or add.",
     parameters: {
       type: "object",
       properties: {
@@ -106,7 +106,7 @@ export const MCP_TOOL_DEFINITIONS = [
   {
     name: "add_to_cart",
     description:
-      "Add, update, or remove (quantity=0) a dish in the authenticated user's cart. Enforces diet, allergen, and open-restaurant guardrails in code.",
+      "Add, update, or remove (quantity=0) a dish in the authenticated user's cart. Enforces diet, confirmed allergens, and open-restaurant guardrails in code. Unknown allergies block adds.",
     parameters: {
       type: "object",
       properties: {

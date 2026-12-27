@@ -76,9 +76,13 @@ Prompt instructions alone can be bypassed by prompt injections in restaurant des
 
 ### How Genie Decides to Ask vs. Act
 - **Ask first** when the request lacks actionable constraints (e.g., `"something nice"`), references cart state that does not exist (`"make it two"` on an empty cart), or requests a dish that violates the user's diet/allergens (refuse clearly + propose 1–2 safe alternatives).
+- **Browse without mutating** when the user asks to find, search, show, or list food, or only wants to view the cart. Named dishes such as dosa stay exact; Genie does not silently substitute another item.
 - **Act up to `preview_order`, never past it** when the request has clear intent and constraints: Genie searches, adds the best safe match, calls `preview_order`, displays the full preview + ETA + total, and waits for explicit user confirmation before calling `place_order`.
+- **Unknown profile fields stay unknown**: unset diet or unconfirmed allergies block `add_to_cart` in code. Confirmed empty allergy lists remain distinct from missing allergy information.
 
 ### Trade-offs
 - **Stateless Streamable HTTP MCP**: Each `/mcp` request creates a lightweight `McpServer` bound to the authenticated `req.user` and closes on response end. This trades in-memory session state for horizontal scalability and zero cross-user leakage.
 - **Timestamp-derived order simulator**: Computing status transitions from `order.createdAt` instead of `setTimeout` timers ensures the order lifecycle survives Render free-tier sleep/restarts without losing state.
 - **Single-repo modular monolith**: Sharing `commerce.ts` and `guardrails.ts` directly between REST, MCP, and Genie guarantees identical safety enforcement across every entry point.
+- **In-memory catalogue cache**: Restaurant and dish rows are loaded once per process so search does not re-read 3,000 dishes from Postgres on every request. The cache is process-local and refreshes after a real seed.
+- **Free-tier hosting**: Render sleeps after idle time and Neon can scale compute to zero, so the first request after a pause can still be slow even when later searches are cached.

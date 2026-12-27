@@ -355,9 +355,9 @@ export default function GenieChatPage() {
   const activeStepIndex = activeOrder ? ORDER_STEPS.indexOf(activeOrder.status) : -1;
 
   return (
-    <main className="mx-auto grid w-full max-w-6xl flex-1 gap-6 px-4 py-6 lg:grid-cols-[1fr_360px]">
+    <main className="mx-auto grid w-full max-w-6xl flex-1 gap-6 overflow-x-hidden px-4 py-6 lg:grid-cols-[1fr_360px]">
       {/* Left: Streaming Genie Chat */}
-      <section className="flex min-h-[72vh] flex-col rounded-xl border bg-card shadow-sm">
+      <section className="flex min-h-[72vh] min-w-0 flex-col rounded-xl border bg-card shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
           <div>
             <h1 className="flex items-center gap-2 text-lg font-semibold">
@@ -391,6 +391,17 @@ export default function GenieChatPage() {
             </Link>
           </div>
         </div>
+
+        {profile && (!profile.diet || !profile.allergensConfirmed || !profile.city) ? (
+          <div className="border-b bg-amber-50 px-4 py-2 text-xs text-amber-950">
+            Finish{" "}
+            <Link href="/profile" className="font-medium underline">
+              your profile
+            </Link>{" "}
+            before ordering. Unknown allergies are not treated as no allergies, so Genie can search
+            but will not add dishes until diet and allergens are confirmed.
+          </div>
+        ) : null}
 
         {/* G2: Preference memory strip */}
         {usuals && usuals.usual_dishes.length > 0 && (
@@ -573,7 +584,7 @@ export default function GenieChatPage() {
       </section>
 
       {/* Right: Live Cart + Live Order Tracker */}
-      <aside className="flex flex-col gap-6">
+      <aside className="flex min-w-0 flex-col gap-6">
         {/* Live Cart Panel */}
         <Card>
           <CardHeader className="pb-3">
@@ -601,7 +612,7 @@ export default function GenieChatPage() {
                   {cart.items.map((item) => (
                     <div
                       key={item.dish_id}
-                      className="flex items-start justify-between gap-2 rounded-lg border p-2.5"
+                      className="flex min-w-0 items-start justify-between gap-2 rounded-lg border p-2.5"
                     >
                       <div className="min-w-0">
                         <p className="truncate font-medium">{item.dish_name}</p>

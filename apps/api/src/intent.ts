@@ -1,0 +1,90 @@
+export type ChatIntent =
+  | "confirm"
+  | "track"
+  | "cancel"
+  | "view_cart"
+  | "browse"
+  | "greet"
+  | "ambiguous"
+  | "mutate";
+
+const DISH_QUERIES = [
+  "masala dosa",
+  "rava dosa",
+  "plain dosa",
+  "dosa",
+  "idli",
+  "vada",
+  "uttapam",
+  "chicken biryani",
+  "paneer biryani",
+  "biryani",
+  "fried rice",
+  "noodles",
+  "manchurian",
+  "butter chicken",
+  "paneer",
+  "dal",
+  "naan",
+  "roti",
+  "samosa",
+  "pav bhaji",
+  "gulab jamun",
+  "ice cream",
+];
+
+export function classifyChatIntent(message: string): ChatIntent {
+  const lower = message.toLowerCase().trim();
+
+  if (/^(yes|yeah|yep|confirm|place it|place the order|go ahead|haan|kar do)\b/i.test(lower)) {
+    return "confirm";
+  }
+  if (/\b(track|status|where is my order)\b/i.test(lower)) {
+    return "track";
+  }
+  if (/\bcancel\b/i.test(lower)) {
+    return "cancel";
+  }
+  if (
+    /\b((show|view|check|see|what's in|whats in|what is in)\b.*\bcart\b|\bcart\b.*\b(show|view|check|see)|^(my )?cart\??$)/i.test(
+      lower,
+    )
+  ) {
+    return "view_cart";
+  }
+  if (
+    /^(hi|hello|hey|namaste|good morning|good afternoon|good evening)\b/i.test(lower) &&
+    lower.split(/\s+/).length <= 5
+  ) {
+    return "greet";
+  }
+  if (/^(something nice|anything|surprise me|food|hungry|kuch bhi)\.?$/i.test(lower)) {
+    return "ambiguous";
+  }
+
+  const wantsMutation =
+    /\b(order|add|get me|bring|want|i'd like|id like|bhejo|chahiye|please|make it|swap|remove|delete|reorder)\b/i.test(
+      lower,
+    );
+  const browse =
+    /\b(find|search|show|list|recommend|options|available|menu|what's|whats|what is|which|look for)\b/i.test(
+      lower,
+    );
+  if (browse && !wantsMutation) {
+    return "browse";
+  }
+  return "mutate";
+}
+
+export function extractDishQuery(message: string): string | undefined {
+  const lower = message.toLowerCase();
+  return DISH_QUERIES.find((query) => lower.includes(query));
+}
+
+export function allowsCartMutation(intent: ChatIntent): boolean {
+  return intent === "mutate";
+}
+
+export function allowsPlaceOrder(intent: ChatIntent): boolean {
+  return intent === "confirm";
+}
