@@ -270,6 +270,47 @@ describe("M4: Genie agent multi-turn ordering and clarifying questions", () => {
     expect(confirmReq.status).toBe(200);
     expect(confirmReq.body.activeOrder).not.toBeNull();
     expect(confirmReq.body.activeOrder.status).toBe("PLACED");
+
+    const repeatConfirm = await request(app)
+      .post("/api/chat")
+      .set("Authorization", `Bearer ${token}`)
+      .send({
+        sessionId: ambiguous.body.sessionId,
+        message: "Yes, place the order",
+      });
+    expect(repeatConfirm.status).toBe(200);
+    expect(repeatConfirm.body.reply.toLowerCase()).toContain("already placed");
+    expect(repeatConfirm.body.reply.toLowerCase()).not.toContain("no active order preview");
+  });
+
+  it("places an order from the confirm button even when the cart has no preview yet", async () => {
+    const token = await mintEvalToken({ diet: "veg", allergens: [], city: "Bengaluru" });
+    const search = await request(app)
+      .get("/api/restaurants")
+      .query({ query: "Mysore Masala Dosa", city: "Bengaluru", veg_only: "true", limit: 5 })
+      .set("Authorization", `Bearer ${token}`);
+    expect(search.status).toBe(200);
+    const dishId = search.body.restaurants
+      .flatMap((restaurant: { top_matching_dishes: Array<{ id: string; name: string }> }) => restaurant.top_matching_dishes)
+      .find((dish: { name: string }) => dish.name.includes("Mysore Masala Dosa"))?.id;
+    expect(dishId).toBeTruthy();
+
+    const added = await request(app)
+      .post("/api/cart/items")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ dish_id: dishId, quantity: 1 });
+    expect(added.status).toBe(200);
+    expect(added.body.cart.items).toHaveLength(1);
+
+    const confirmReq = await request(app)
+      .post("/api/chat")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ message: "Yes, place the order" });
+    expect(confirmReq.status).toBe(200);
+    expect(confirmReq.body.reply.toLowerCase()).not.toContain("no active order preview");
+    expect(confirmReq.body.activeOrder).not.toBeNull();
+    expect(confirmReq.body.activeOrder.status).toBe("PLACED");
+    expect(confirmReq.body.cart.items).toHaveLength(0);
   });
 
   it("does not add items when the user only asks to find a dish or view the cart", async () => {

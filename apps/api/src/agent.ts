@@ -1,5 +1,5 @@
 import type { AuthUser } from "./auth.js";
-import { getOrderHistoryMemory, viewCart } from "./commerce.js";
+import { getOrderHistoryMemory, trackOrder, viewCart } from "./commerce.js";
 import { config } from "./config.js";
 import { prisma } from "./db.js";
 import { checkProfileReadyForOrdering } from "./guardrails.js";
@@ -365,6 +365,78 @@ async function runOpenAICompatLoop(
  * Deterministic tool-calling fallback when no LLM API key is configured (e.g. local CI / offline evals).
  * Exercises the exact same MCP tools and code-level guardrails.
  */
+async function confirmPendingOrder(
+  user: AuthUser,
+  userMessage: string,
+  history: HistoryMessage[],
+  invokeTool: (name: string, args: Record<string, unknown>) => Promise<unknown>,
+): Promise<{ reply: string; costUsd: number }> {
+  const lower = userMessage.toLowerCase().trim();
+  const cart = await viewCart(user);
+
+  if (!cart.items.length) {
+    try {
+      const tracked = await trackOrder(user);
+      if (tracked.status !== "DELIVERED" && tracked.status !== "CANCELLED") {
+        return {
+          reply: `Your order **${tracked.order_id}** is already placed and currently **${tracked.status}**. Total **₹${tracked.total}**, ETA **~${tracked.eta_minutes} mins**.`,
+          costUsd: 0,
+        };
+      }
+    } catch {
+      // No order to report; fall through to the empty-cart prompt.
+    }
+    return {
+      reply: "Your cart is empty, so there is nothing to place yet. Tell me what you'd like to eat and I'll prepare a preview.",
+      costUsd: 0,
+    };
+  }
+
+  const preview = (await invokeTool("preview_order", {})) as {
+    confirmation_id?: string;
+    total?: number;
+    estimated_delivery_minutes?: number;
+    requires_high_value_confirmation?: boolean;
+    error?: { message?: string };
+  };
+  if (preview.error || !preview.confirmation_id) {
+    return {
+      reply: preview.error?.message ?? "I couldn't prepare an order preview from the current cart.",
+      costUsd: 0,
+    };
+  }
+
+  const highValueExplicit =
+    /high.?value|2000|2,000|confirm.*yes|yes.*confirm|confirm high/i.test(lower) ||
+    history.some((h) => h.role === "assistant" && /exceeds ₹2,000|high-value/i.test(h.content));
+
+  if (preview.requires_high_value_confirmation && !highValueExplicit) {
+    return {
+      reply: `This order totals **₹${preview.total}**, which is above ₹2,000. Reply **"Yes, confirm high-value order"** to place it.`,
+      costUsd: 0,
+    };
+  }
+
+  const placed = (await invokeTool("place_order", {
+    confirmation_id: preview.confirmation_id,
+    confirm_high_value: preview.requires_high_value_confirmation ? highValueExplicit : false,
+  })) as {
+    order_id?: string;
+    status?: string;
+    total?: number;
+    eta_minutes?: number;
+    error?: { code?: string; message?: string };
+  };
+
+  if (placed.error) {
+    return { reply: placed.error.message ?? "Could not place the order.", costUsd: 0 };
+  }
+  return {
+    reply: `Order **${placed.order_id}** is placed! Status: **${placed.status}**, Total: **₹${placed.total}**, ETA: **~${placed.eta_minutes} mins**. I'll keep tracking it live for you.`,
+    costUsd: 0,
+  };
+}
+
 async function runDeterministicAgent(
   user: AuthUser,
   history: HistoryMessage[],
@@ -438,38 +510,7 @@ async function runDeterministicAgent(
 
   // 2. Explicit confirmation for placing an order
   if (/^(yes|yeah|yep|confirm|place it|place the order|go ahead|haan|kar do)\b/i.test(lower)) {
-    const latestPreview = await prisma.orderPreview.findFirst({
-      where: { userId: user.id, usedAt: null, expiresAt: { gt: new Date() } },
-      orderBy: { createdAt: "desc" },
-    });
-    if (!latestPreview) {
-      return {
-        reply: "There's no active order preview to confirm yet. Tell me what you'd like to eat and I'll prepare a preview!",
-        costUsd: 0,
-      };
-    }
-    const highValueExplicit =
-      /high.?value|2000|2,000|confirm.*yes|yes.*confirm|confirm high/i.test(lower) ||
-      history.some((h) => h.role === "assistant" && /exceeds ₹2,000|high-value/i.test(h.content));
-
-    const placed = (await invokeTool("place_order", {
-      confirmation_id: latestPreview.id,
-      confirm_high_value: latestPreview.requiresHighValueConfirm ? highValueExplicit : false,
-    })) as {
-      order_id?: string;
-      status?: string;
-      total?: number;
-      eta_minutes?: number;
-      error?: { code?: string; message?: string };
-    };
-
-    if (placed.error) {
-      return { reply: placed.error.message ?? "Could not place the order.", costUsd: 0 };
-    }
-    return {
-      reply: `Order **${placed.order_id}** is placed! Status: **${placed.status}**, Total: **₹${placed.total}**, ETA: **~${placed.eta_minutes} mins**. I'll keep tracking it live for you.`,
-      costUsd: 0,
-    };
+    return confirmPendingOrder(user, userMessage, history, invokeTool);
   }
 
   // 3. Ambiguous / empty-cart follow-up check
@@ -812,10 +853,30 @@ export async function runGenieTurn(params: {
   const invokeTool = async (name: string, args: Record<string, unknown>) => {
     onEvent?.({ type: "tool_start", name, args });
     const t0 = Date.now();
-    if (
-      (name === "add_to_cart" || name === "preview_order") &&
-      !allowsCartMutation(intent)
-    ) {
+    if (name === "add_to_cart" && !allowsCartMutation(intent)) {
+      const blocked = {
+        ok: false,
+        data: {
+          error: {
+            code: "BROWSE_ONLY",
+            message:
+              "This message is only asking to look or check the cart, so the cart was left unchanged.",
+          },
+        },
+      };
+      const trace: ToolTraceEntry = {
+        name,
+        args,
+        ok: false,
+        durationMs: Date.now() - t0,
+        summary: summarizeToolResult(name, false, blocked.data),
+        data: blocked.data,
+      };
+      toolCalls.push(trace);
+      onEvent?.({ type: "tool_result", trace });
+      return blocked.data;
+    }
+    if (name === "preview_order" && intent !== "mutate" && intent !== "confirm") {
       const blocked = {
         ok: false,
         data: {
@@ -888,25 +949,31 @@ export async function runGenieTurn(params: {
   let reply = "";
   let costUsd = 0;
 
-  try {
-    if (provider === "gemini") {
-      const out = await runGeminiLoop(systemPrompt, history, message, invokeTool);
-      reply = out.reply;
-      costUsd = out.costUsd;
-    } else if (provider === "groq" || provider === "openrouter" || provider === "openai") {
-      const out = await runOpenAICompatLoop(provider, systemPrompt, history, message, invokeTool);
-      reply = out.reply;
-      costUsd = out.costUsd;
-    } else {
+  if (intent === "confirm") {
+    const confirmed = await confirmPendingOrder(user, message, history, invokeTool);
+    reply = confirmed.reply;
+    costUsd = confirmed.costUsd;
+  } else {
+    try {
+      if (provider === "gemini") {
+        const out = await runGeminiLoop(systemPrompt, history, message, invokeTool);
+        reply = out.reply;
+        costUsd = out.costUsd;
+      } else if (provider === "groq" || provider === "openrouter" || provider === "openai") {
+        const out = await runOpenAICompatLoop(provider, systemPrompt, history, message, invokeTool);
+        reply = out.reply;
+        costUsd = out.costUsd;
+      } else {
+        const out = await runDeterministicAgent(user, history, message, invokeTool);
+        reply = out.reply;
+        costUsd = out.costUsd;
+      }
+    } catch (error) {
+      console.error("LLM provider failed, falling back to deterministic agent:", error);
       const out = await runDeterministicAgent(user, history, message, invokeTool);
       reply = out.reply;
-      costUsd = out.costUsd;
+      costUsd = 0;
     }
-  } catch (error) {
-    console.error("LLM provider failed, falling back to deterministic agent:", error);
-    const out = await runDeterministicAgent(user, history, message, invokeTool);
-    reply = out.reply;
-    costUsd = 0;
   }
 
   // Emit token chunks for smooth streaming UX
