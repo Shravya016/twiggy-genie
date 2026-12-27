@@ -43,6 +43,46 @@ type ChatMessageItem = {
   pendingTools?: Array<{ name: string; args: Record<string, unknown> }>;
 };
 
+function ChatInlineText({ text }: { text: string }) {
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return (
+    <>
+      {parts.map((part, index) => {
+        if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+          return <strong key={index}>{part.slice(2, -2)}</strong>;
+        }
+        if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+          return <span key={index}>{part.slice(1, -1)}</span>;
+        }
+        return <span key={index}>{part.replace(/\*\*/g, "").replace(/`/g, "")}</span>;
+      })}
+    </>
+  );
+}
+
+function ChatFormattedText({ text }: { text: string }) {
+  const lines = text.split("\n");
+  return (
+    <>
+      {lines.map((line, index) => {
+        const bullet = line.match(/^\s*[-*]\s+(.*)$/);
+        return (
+          <span key={index} className="block min-h-[1.25em]">
+            {bullet ? (
+              <>
+                <span aria-hidden="true">• </span>
+                <ChatInlineText text={bullet[1]} />
+              </>
+            ) : (
+              <ChatInlineText text={line} />
+            )}
+          </span>
+        );
+      })}
+    </>
+  );
+}
+
 const ORDER_STEPS: Array<OrderView["status"]> = [
   "PLACED",
   "ACCEPTED",
@@ -508,13 +548,23 @@ export default function GenieChatPage() {
                 )}
 
               <div
-                className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-sm ${
+                className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm ${msg.role === "user" ? "whitespace-pre-wrap " : ""}${
                   msg.role === "user"
                     ? "bg-primary text-primary-foreground"
                     : "border bg-background text-foreground"
                 }`}
               >
-                {msg.content || (sending ? "Thinking…" : "")}
+                {msg.content ? (
+                  msg.role === "assistant" ? (
+                    <ChatFormattedText text={msg.content} />
+                  ) : (
+                    msg.content
+                  )
+                ) : sending ? (
+                  "Thinking…"
+                ) : (
+                  ""
+                )}
               </div>
             </div>
           ))}
