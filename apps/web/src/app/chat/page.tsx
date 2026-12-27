@@ -91,7 +91,11 @@ export default function GenieChatPage() {
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const orderStreamAbortRef = useRef<AbortController | null>(null);
-  const quickPrompts = useMemo(() => getTimePrompts(), []);
+  const [quickPrompts, setQuickPrompts] = useState<string[]>([
+    "Order something spicy under ₹300 that arrives in 30 minutes",
+    "Kuch spicy aur veg bhejo 300 ke andar",
+    "Chicken biryani for two",
+  ]);
 
   useEffect(() => {
     const token = getToken();
